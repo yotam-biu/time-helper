@@ -209,6 +209,7 @@ class MainActivity : ComponentActivity() {
         dayEvents = store.forDay(selectedDay)
         upcoming = store.upcoming(limit = 10)
         courses = store.courses()
+        CourseColors.update(courses)
         driveFolderUrl = driveSync.folderUrl
     }
 

@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -39,12 +41,24 @@ private val coursePalette = listOf(
     Color(0xFFC2416B),
     Color(0xFF178F8F),
     Color(0xFF7A8B2E),
+    Color(0xFF6D4C41),
+    Color(0xFF5C6BC0),
 )
 
-/** Stable color per course name so a course looks the same everywhere. */
-fun courseColor(course: String): Color =
-    if (course.isBlank()) Color(0xFF7A7A7A)
-    else coursePalette[Math.floorMod(course.hashCode(), coursePalette.size)]
+/** Distinct colors per course: courses get palette slots in sorted order, not by hash. */
+object CourseColors {
+    private var assigned: Map<String, Color> = emptyMap()
+
+    fun update(courses: List<String>) {
+        assigned = courses.sorted().mapIndexed { i, c -> c to coursePalette[i % coursePalette.size] }.toMap()
+    }
+
+    fun of(course: String): Color =
+        if (course.isBlank()) Color(0xFF7A7A7A)
+        else assigned[course] ?: coursePalette[Math.floorMod(course.hashCode(), coursePalette.size)]
+}
+
+fun courseColor(course: String): Color = CourseColors.of(course)
 
 @Composable
 fun MonthCalendar(
@@ -129,27 +143,40 @@ private fun DayCell(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(10.dp)
-    val hasExam = events.any { it.kind == EventKind.EXAM }
-    val mainColor = events.firstOrNull()?.let { courseColor(it.course) }
-    val bg = when {
-        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-        hasExam -> Color(0xFFFFE1E1)
-        mainColor != null -> mainColor.copy(alpha = 0.16f)
-        else -> Color.Transparent
-    }
+    // One stripe per distinct course (exams red), so busy days show every course at a glance.
+    val stripes = events
+        .map { if (it.kind == EventKind.EXAM) Color(0xFFE53935) else courseColor(it.course) }
+        .distinct()
+        .take(4)
     val borderColor = when {
         selected -> MaterialTheme.colorScheme.primary
         isToday -> MaterialTheme.colorScheme.outline
         else -> Color.Transparent
     }
-    Column(
+    Box(
         modifier
             .aspectRatio(0.8f)
             .clip(shape)
-            .background(bg, shape)
-            .then(if (borderColor != Color.Transparent) Modifier.border(1.5.dp, borderColor, shape) else Modifier)
-            .clickable(onClick = onClick)
-            .padding(3.dp),
+            .then(if (borderColor != Color.Transparent) Modifier.border(if (selected) 2.dp else 1.5.dp, borderColor, shape) else Modifier)
+            .clickable(onClick = onClick),
+    ) {
+        if (stripes.isNotEmpty()) {
+            Row(Modifier.matchParentSize()) {
+                stripes.forEach { c ->
+                    Box(Modifier.weight(1f).fillMaxHeight().background(c.copy(alpha = if (selected) 0.32f else 0.22f)))
+                }
+            }
+        } else if (selected) {
+            Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)))
+        }
+        DayCellContent(day, events, selected, isToday)
+    }
+}
+
+@Composable
+private fun DayCellContent(day: Int, events: List<Event>, selected: Boolean, isToday: Boolean) {
+    Column(
+        Modifier.fillMaxSize().padding(3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -158,7 +185,8 @@ private fun DayCell(
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Normal,
         )
-        events.take(2).forEach { e ->
+        val labels = events.distinctBy { if (it.kind == EventKind.EXAM) "exam:" + it.id else it.course }
+        labels.take(2).forEach { e ->
             Text(
                 if (e.kind == EventKind.EXAM) "מבחן" else shortLabel(e),
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
@@ -169,7 +197,7 @@ private fun DayCell(
                 fontWeight = FontWeight.SemiBold,
             )
         }
-        if (events.size > 2) {
+        if (labels.size > 2) {
             Box(
                 Modifier
                     .fillMaxWidth(0.5f)

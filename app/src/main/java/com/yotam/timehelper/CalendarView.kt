@@ -3,17 +3,24 @@ package com.yotam.timehelper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,7 +31,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.DayOfWeek
@@ -33,38 +39,51 @@ import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
 
-private val coursePalette = listOf(
-    Color(0xFF8E6BBF), // purple
-    Color(0xFF2E9D5B),
-    Color(0xFF2B7BD6),
-    Color(0xFFD9822B),
-    Color(0xFFC2416B),
-    Color(0xFF178F8F),
-    Color(0xFF7A8B2E),
-    Color(0xFF6D4C41),
-    Color(0xFF5C6BC0),
-)
-
-/** Distinct colors per course: courses get palette slots in sorted order, not by hash. */
-object CourseColors {
-    private var assigned: Map<String, Color> = emptyMap()
-
-    fun update(courses: List<String>) {
-        assigned = courses.sorted().mapIndexed { i, c -> c to coursePalette[i % coursePalette.size] }.toMap()
+val EventGroup.color: Color
+    get() = when (this) {
+        EventGroup.GROUP -> Color(0xFF2E9D5B)
+        EventGroup.GROUP -> Color(0xFF8E6BBF)
+        EventGroup.GROUP -> Color(0xFF2B7BD6)
+        EventGroup.VACATION -> Color(0xFFE0A526)
+        EventGroup.OTHER -> Color(0xFF8D8D8D)
     }
 
-    fun of(course: String): Color =
-        if (course.isBlank()) Color(0xFF7A7A7A)
-        else assigned[course] ?: coursePalette[Math.floorMod(course.hashCode(), coursePalette.size)]
-}
+private val ExamRed = Color(0xFFD32F2F)
 
-fun courseColor(course: String): Color = CourseColors.of(course)
+/** Visible timeline inside a day cell. */
+private const val DAY_START_MIN = 7 * 60
+private const val DAY_END_MIN = 21 * 60
+
+/** Days with any class or exam are study days, so holiday markers are hidden there. */
+fun isStudyDay(events: List<Event>) = events.any { it.kind == EventKind.CLASS || it.kind == EventKind.EXAM }
+
+@Composable
+fun GroupLegend(focus: EventGroup?, onFocus: (EventGroup?) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        EventGroup.entries.forEach { g ->
+            FilterChip(
+                selected = focus == g,
+                onClick = { onFocus(if (focus == g) null else g) },
+                label = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(10.dp).background(g.color, CircleShape))
+                        Text(" " + g.label, fontSize = 12.sp)
+                    }
+                },
+            )
+        }
+    }
+}
 
 @Composable
 fun MonthCalendar(
     month: YearMonth,
     selectedDay: LocalDate,
     events: Map<LocalDate, List<Event>>,
+    focus: EventGroup?,
     onMonthChange: (YearMonth) -> Unit,
     onDayClick: (LocalDate) -> Unit,
 ) {
@@ -118,13 +137,14 @@ fun MonthCalendar(
                             DayCell(
                                 day = dayNum,
                                 events = events[date].orEmpty(),
+                                focus = focus,
                                 selected = date == selectedDay,
                                 isToday = date == today,
                                 onClick = { onDayClick(date) },
                                 modifier = Modifier.weight(1f),
                             )
                         } else {
-                            Box(Modifier.weight(1f).aspectRatio(0.8f))
+                            Box(Modifier.weight(1f).aspectRatio(0.7f))
                         }
                     }
                 }
@@ -133,79 +153,137 @@ fun MonthCalendar(
     }
 }
 
+private data class Slot(val event: Event, val startMin: Int, val endMin: Int, var column: Int = 0, var columns: Int = 1)
+
+/** Assign side-by-side columns to overlapping timed events (classic calendar layout). */
+private fun layoutSlots(events: List<Event>): List<Slot> {
+    val slots = events.filter { it.start != null }.map { e ->
+        val s = e.start!!.toSecondOfDay() / 60
+        val fallback = if (e.kind == EventKind.EXAM) 180 else 60
+        val end = e.end?.toSecondOfDay()?.div(60)?.takeIf { it > s } ?: (s + fallback)
+        Slot(e, s, end)
+    }.sortedWith(compareBy({ it.startMin }, { -it.endMin }))
+
+    var cluster = mutableListOf<Slot>()
+    var clusterEnd = -1
+    val colEnds = mutableListOf<Int>()
+    fun closeCluster() {
+        val n = colEnds.size.coerceAtLeast(1)
+        cluster.forEach { it.columns = n }
+        cluster = mutableListOf()
+        colEnds.clear()
+    }
+    for (slot in slots) {
+        if (slot.startMin >= clusterEnd && cluster.isNotEmpty()) closeCluster()
+        val col = colEnds.indexOfFirst { it <= slot.startMin }
+        if (col >= 0) {
+            slot.column = col
+            colEnds[col] = slot.endMin
+        } else {
+            slot.column = colEnds.size
+            colEnds.add(slot.endMin)
+        }
+        cluster.add(slot)
+        clusterEnd = maxOf(clusterEnd, slot.endMin)
+    }
+    if (cluster.isNotEmpty()) closeCluster()
+    return slots
+}
+
 @Composable
 private fun DayCell(
     day: Int,
     events: List<Event>,
+    focus: EventGroup?,
     selected: Boolean,
     isToday: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(10.dp)
-    // One stripe per distinct course (exams red), so busy days show every course at a glance.
-    val stripes = events
-        .map { if (it.kind == EventKind.EXAM) Color(0xFFE53935) else courseColor(it.course) }
-        .distinct()
-        .take(4)
+    val shape = RoundedCornerShape(8.dp)
+    val studyDay = isStudyDay(events)
+    val vacation = !studyDay && events.any { it.group == EventGroup.VACATION }
+    val allDay = events.filter { it.start == null && it.group != EventGroup.VACATION }
+    val slots = layoutSlots(events)
+    val hasExam = events.any { it.kind == EventKind.EXAM }
+
+    fun tint(g: EventGroup, strong: Float): Color {
+        val dim = focus != null && focus != g
+        return if (dim) Color(0xFFBDBDBD).copy(alpha = 0.18f) else g.color.copy(alpha = strong)
+    }
+
     val borderColor = when {
         selected -> MaterialTheme.colorScheme.primary
-        isToday -> MaterialTheme.colorScheme.outline
-        else -> Color.Transparent
+        isToday -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.outlineVariant
     }
-    Box(
+
+    BoxWithConstraints(
         modifier
-            .aspectRatio(0.8f)
+            .aspectRatio(0.7f)
             .clip(shape)
-            .then(if (borderColor != Color.Transparent) Modifier.border(if (selected) 2.dp else 1.5.dp, borderColor, shape) else Modifier)
+            .background(if (vacation) tint(EventGroup.VACATION, 0.35f) else Color.Transparent)
+            .border(if (selected) 2.dp else if (isToday) 1.5.dp else 0.5.dp, borderColor, shape)
             .clickable(onClick = onClick),
     ) {
-        if (stripes.isNotEmpty()) {
-            Row(Modifier.matchParentSize()) {
-                stripes.forEach { c ->
-                    Box(Modifier.weight(1f).fillMaxHeight().background(c.copy(alpha = if (selected) 0.32f else 0.22f)))
-                }
-            }
-        } else if (selected) {
-            Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)))
-        }
-        DayCellContent(day, events, selected, isToday)
-    }
-}
+        val h = maxHeight
+        val w = maxWidth
+        val stripH = 4.dp
+        val top = if (allDay.isNotEmpty()) stripH else 0.dp
+        val timelineH = h - top
+        val span = (DAY_END_MIN - DAY_START_MIN).toFloat()
 
-@Composable
-private fun DayCellContent(day: Int, events: List<Event>, selected: Boolean, isToday: Boolean) {
-    Column(
-        Modifier.fillMaxSize().padding(3.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            day.toString(),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Normal,
-        )
-        val labels = events.distinctBy { if (it.kind == EventKind.EXAM) "exam:" + it.id else it.course }
-        labels.take(2).forEach { e ->
-            Text(
-                if (e.kind == EventKind.EXAM) "מבחן" else shortLabel(e),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-                color = if (e.kind == EventKind.EXAM) Color(0xFFB3261E) else courseColor(e.course),
-                textAlign = TextAlign.Center,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        if (labels.size > 2) {
+        // Faint guides at noon and 17:00: morning / afternoon / evening.
+        listOf(12 * 60, 17 * 60).forEach { m ->
             Box(
                 Modifier
-                    .fillMaxWidth(0.5f)
-                    .height(2.dp)
-                    .background(MaterialTheme.colorScheme.outline, RoundedCornerShape(1.dp)),
+                    .offset(y = top + timelineH * ((m - DAY_START_MIN) / span))
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
             )
         }
+
+        // All-day items (trips, semester markers, untimed exams) as a strip across the top.
+        if (allDay.isNotEmpty()) {
+            val colors = allDay.map { if (it.kind == EventKind.EXAM) ExamRed else tint(it.group, 0.9f) }.distinct()
+            Row(Modifier.fillMaxWidth().height(stripH)) {
+                colors.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(c)) }
+            }
+        }
+
+        slots.forEach { s ->
+            val y0 = ((s.startMin - DAY_START_MIN).coerceIn(0, DAY_END_MIN - DAY_START_MIN)) / span
+            val y1 = ((s.endMin - DAY_START_MIN).coerceIn(0, DAY_END_MIN - DAY_START_MIN)) / span
+            if (y1 > y0) {
+                val colW = w / s.columns
+                // offset() mirrors in RTL, so column 0 sits on the right like the timetable.
+                val x = colW * s.column
+                Box(
+                    Modifier
+                        .offset(x = x, y = top + timelineH * y0)
+                        .width(colW)
+                        .height(timelineH * (y1 - y0))
+                        .padding(horizontal = 0.5.dp, vertical = 0.5.dp)
+                        .background(tint(s.event.group, 0.75f), RoundedCornerShape(2.dp))
+                        .then(
+                            if (s.event.kind == EventKind.EXAM) Modifier.border(1.5.dp, ExamRed, RoundedCornerShape(2.dp))
+                            else Modifier,
+                        ),
+                )
+            }
+        }
+
+        Text(
+            day.toString(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = top + 1.dp)
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+                .padding(horizontal = 3.dp),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Normal,
+            color = if (hasExam) ExamRed else MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
-
-private fun shortLabel(e: Event): String = (e.course.ifBlank { e.title }).take(6)

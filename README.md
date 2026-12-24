@@ -24,6 +24,7 @@
       "title": "שם האירוע",
       "course": "שם הקורס",
       "kind": "CLASS",
+      "group": "GROUP",
       "start": "09:00",
       "end": "12:00",
       "note": ""
@@ -32,7 +33,8 @@
 }
 ```
 
-`kind`: `CLASS` / `EXAM` / `TASK` / `OTHER`. `start`, `end`, `note` לא חובה.
+`kind`: `CLASS` / `EXAM` / `TASK` / `OTHER`.  
+`group` (צבע בלוח): `GROUP` / `GROUP` / `GROUP` / `VACATION` / `OTHER`. חופשה מוצגת רק ביום בלי שיעורים. `start`, `end`, `note` לא חובה.
 ייבוא חוזר עם אותו `id` מעדכן את האירוע במקום לשכפל.
 
 ## Google Cloud (לסנכרון Drive)

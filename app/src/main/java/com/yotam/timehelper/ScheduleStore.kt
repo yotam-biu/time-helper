@@ -18,12 +18,21 @@ enum class EventKind(val label: String) {
     OTHER("אחר"),
 }
 
+enum class EventGroup(val label: String) {
+    GROUP("קטגוריה"),
+    GROUP("קטגוריה"),
+    GROUP("קטגוריה"),
+    VACATION("חופשה"),
+    OTHER("אחר"),
+}
+
 data class Event(
     val id: String,
     val date: LocalDate,
     val title: String,
     val course: String = "",
     val kind: EventKind = EventKind.CLASS,
+    val group: EventGroup = EventGroup.OTHER,
     val start: LocalTime? = null,
     val end: LocalTime? = null,
     val note: String = "",
@@ -158,6 +167,8 @@ class ScheduleStore(context: Context) {
             course = o.optString("course", ""),
             kind = runCatching { EventKind.valueOf(o.optString("kind", "CLASS").uppercase()) }
                 .getOrDefault(EventKind.OTHER),
+            group = runCatching { EventGroup.valueOf(o.optString("group", "OTHER").uppercase()) }
+                .getOrDefault(EventGroup.OTHER),
             start = o.optString("start").takeIf { it.isNotBlank() }?.let(LocalTime::parse),
             end = o.optString("end").takeIf { it.isNotBlank() }?.let(LocalTime::parse),
             note = o.optString("note", ""),
@@ -173,6 +184,7 @@ class ScheduleStore(context: Context) {
             .put("title", e.title)
             .put("course", e.course)
             .put("kind", e.kind.name)
+            .put("group", e.group.name)
             .put("note", e.note)
         e.start?.let { o.put("start", it.toString()) }
         e.end?.let { o.put("end", it.toString()) }

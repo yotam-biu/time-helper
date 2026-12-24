@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,6 +99,7 @@ class MainActivity : ComponentActivity() {
     private var editing by mutableStateOf<Event?>(null)
     private var showCourses by mutableStateOf(false)
     private var infoMessage by mutableStateOf<String?>(null)
+    private var focus by mutableStateOf<EventGroup?>(null)
 
     private var versionName by mutableStateOf("")
     private var updateMessage by mutableStateOf<String?>(null)
@@ -209,7 +211,6 @@ class MainActivity : ComponentActivity() {
         dayEvents = store.forDay(selectedDay)
         upcoming = store.upcoming(limit = 10)
         courses = store.courses()
-        CourseColors.update(courses)
         driveFolderUrl = driveSync.folderUrl
     }
 
@@ -458,11 +459,13 @@ class MainActivity : ComponentActivity() {
 
                 item {
                     Card(Modifier.fillMaxWidth()) {
-                        Box(Modifier.padding(8.dp)) {
+                        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            GroupLegend(focus = focus, onFocus = { focus = it })
                             MonthCalendar(
                                 month = calendarMonth,
                                 selectedDay = selectedDay,
                                 events = monthEvents,
+                                focus = focus,
                                 onMonthChange = {
                                     calendarMonth = it
                                     monthEvents = store.forMonth(it)
@@ -585,7 +588,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun EventRow(e: Event, showDate: Boolean, onClick: () -> Unit) {
-        val color = if (e.kind == EventKind.EXAM) Color(0xFFB3261E) else courseColor(e.course)
+        val color = if (e.kind == EventKind.EXAM) Color(0xFFB3261E) else e.group.color
         Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
             Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
                 Box(
@@ -621,6 +624,7 @@ class MainActivity : ComponentActivity() {
         var title by remember(event.id) { mutableStateOf(event.title) }
         var course by remember(event.id) { mutableStateOf(event.course) }
         var kind by remember(event.id) { mutableStateOf(event.kind) }
+        var group by remember(event.id) { mutableStateOf(event.group) }
         var dateText by remember(event.id) { mutableStateOf(event.date.format(inputDateFormat)) }
         var startText by remember(event.id) { mutableStateOf(event.start?.format(timeFormat).orEmpty()) }
         var endText by remember(event.id) { mutableStateOf(event.end?.format(timeFormat).orEmpty()) }
@@ -648,6 +652,14 @@ class MainActivity : ComponentActivity() {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         EventKind.entries.forEach { k ->
                             FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k.label) })
+                        }
+                    }
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        EventGroup.entries.forEach { g ->
+                            FilterChip(selected = group == g, onClick = { group = g }, label = { Text(g.label) })
                         }
                     }
                     OutlinedTextField(
@@ -700,6 +712,7 @@ class MainActivity : ComponentActivity() {
                                     title = title.trim(),
                                     course = course.trim(),
                                     kind = kind,
+                                    group = group,
                                     date = date,
                                     start = start,
                                     end = end,
@@ -749,7 +762,7 @@ class MainActivity : ComponentActivity() {
                         val range = "${shortDate(list.first().date)} – ${shortDate(list.last().date)}"
                         val exams = list.count { it.kind == EventKind.EXAM }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(12.dp).background(courseColor(c), RoundedCornerShape(6.dp)))
+                            Box(Modifier.size(12.dp).background(list.first().group.color, RoundedCornerShape(6.dp)))
                             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                                 Text(c, fontWeight = FontWeight.SemiBold)
                                 Text(

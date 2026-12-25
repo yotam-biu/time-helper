@@ -305,10 +305,10 @@ private fun NavHeader(title: String, onBack: () -> Unit, onForward: () -> Unit) 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        // RTL: the first child sits on the right (back), the last on the left (forward).
-        IconButton(onClick = onBack) { Text("›", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+        // RTL: back sits on the right, forward on the left; ‹ › are bidi-mirrored glyphs.
+        IconButton(onClick = onBack) { Text("‹", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        IconButton(onClick = onForward) { Text("‹", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+        IconButton(onClick = onForward) { Text("›", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
     }
 }
 

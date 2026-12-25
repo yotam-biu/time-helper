@@ -56,6 +56,9 @@ class ScheduleStore(context: Context) {
 
     fun forDay(day: LocalDate): List<Event> = all().filter { it.date == day }
 
+    fun forRange(start: LocalDate, end: LocalDate): Map<LocalDate, List<Event>> =
+        all().filter { it.date in start..end }.groupBy { it.date }
+
     fun forMonth(month: YearMonth): Map<LocalDate, List<Event>> {
         val start = month.atDay(1)
         val end = month.atEndOfMonth()

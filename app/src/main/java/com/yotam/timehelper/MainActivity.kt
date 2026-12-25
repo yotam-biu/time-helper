@@ -93,6 +93,8 @@ class MainActivity : ComponentActivity() {
     private var selectedDay by mutableStateOf(LocalDate.now())
     private var calendarMonth by mutableStateOf(YearMonth.now())
     private var monthEvents by mutableStateOf<Map<LocalDate, List<Event>>>(emptyMap())
+    private var weekEvents by mutableStateOf<Map<LocalDate, List<Event>>>(emptyMap())
+    private var weekMode by mutableStateOf(false)
     private var dayEvents by mutableStateOf<List<Event>>(emptyList())
     private var upcoming by mutableStateOf<List<Event>>(emptyList())
     private var courses by mutableStateOf<List<String>>(emptyList())
@@ -208,6 +210,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refresh() {
         monthEvents = store.forMonth(calendarMonth)
+        weekStart(selectedDay).let { weekEvents = store.forRange(it, it.plusDays(6)) }
         dayEvents = store.forDay(selectedDay)
         upcoming = store.upcoming(limit = 10)
         courses = store.courses()
@@ -460,8 +463,18 @@ class MainActivity : ComponentActivity() {
                 item {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(selected = !weekMode, onClick = { weekMode = false }, label = { Text("חודש") })
+                                FilterChip(selected = weekMode, onClick = { weekMode = true }, label = { Text("שבוע") })
+                            }
                             GroupLegend(focus = focus, onFocus = { focus = it })
-                            MonthCalendar(
+                            if (weekMode) WeekCalendar(
+                                selectedDay = selectedDay,
+                                events = weekEvents,
+                                focus = focus,
+                                onWeekChange = { selectDay(it) },
+                                onDayClick = { selectDay(it) },
+                            ) else MonthCalendar(
                                 month = calendarMonth,
                                 selectedDay = selectedDay,
                                 events = monthEvents,

@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.DayOfWeek
@@ -92,19 +93,11 @@ fun MonthCalendar(
     val monthTitle = "${month.month.getDisplayName(TextStyle.FULL, hebrew)} ${month.year}"
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            IconButton(onClick = { onMonthChange(month.plusMonths(1)) }) {
-                Text("›", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            }
-            Text(monthTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            IconButton(onClick = { onMonthChange(month.minusMonths(1)) }) {
-                Text("‹", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            }
-        }
+        NavHeader(
+            monthTitle,
+            onBack = { onMonthChange(month.minusMonths(1)) },
+            onForward = { onMonthChange(month.plusMonths(1)) },
+        )
 
         Row(Modifier.fillMaxWidth()) {
             val days = listOf(
@@ -141,7 +134,7 @@ fun MonthCalendar(
                                 selected = date == selectedDay,
                                 isToday = date == today,
                                 onClick = { onDayClick(date) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).aspectRatio(0.7f),
                             )
                         } else {
                             Box(Modifier.weight(1f).aspectRatio(0.7f))
@@ -199,6 +192,7 @@ private fun DayCell(
     isToday: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    showTitles: Boolean = false,
 ) {
     val shape = RoundedCornerShape(8.dp)
     val studyDay = isStudyDay(events)
@@ -220,7 +214,6 @@ private fun DayCell(
 
     BoxWithConstraints(
         modifier
-            .aspectRatio(0.7f)
             .clip(shape)
             .background(if (vacation) tint(EventGroup.VACATION, 0.35f) else Color.Transparent)
             .border(if (selected) 2.dp else if (isToday) 1.5.dp else 0.5.dp, borderColor, shape)
@@ -228,8 +221,8 @@ private fun DayCell(
     ) {
         val h = maxHeight
         val w = maxWidth
-        val stripH = 4.dp
-        val top = if (allDay.isNotEmpty()) stripH else 0.dp
+        val stripH = if (showTitles) WEEK_STRIP else 4.dp
+        val top = if (allDay.isNotEmpty() || showTitles) stripH else 0.dp
         val timelineH = h - top
         val span = (DAY_END_MIN - DAY_START_MIN).toFloat()
 
@@ -246,9 +239,16 @@ private fun DayCell(
 
         // All-day items (trips, semester markers, untimed exams) as a strip across the top.
         if (allDay.isNotEmpty()) {
-            val colors = allDay.map { if (it.kind == EventKind.EXAM) ExamRed else tint(it.group, 0.9f) }.distinct()
+            val items = allDay.distinctBy { if (showTitles) it.id else "${it.group}${it.kind}" }
             Row(Modifier.fillMaxWidth().height(stripH)) {
-                colors.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(c)) }
+                items.forEach { e ->
+                    val c = if (e.kind == EventKind.EXAM) ExamRed else tint(e.group, 0.9f)
+                    Box(Modifier.weight(1f).fillMaxHeight().background(c), contentAlignment = Alignment.Center) {
+                        if (showTitles) {
+                            Text(e.title, fontSize = 8.sp, lineHeight = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White)
+                        }
+                    }
+                }
             }
         }
 
@@ -270,11 +270,22 @@ private fun DayCell(
                             if (s.event.kind == EventKind.EXAM) Modifier.border(1.5.dp, ExamRed, RoundedCornerShape(2.dp))
                             else Modifier,
                         ),
-                )
+                ) {
+                    if (showTitles) {
+                        Text(
+                            s.event.title,
+                            modifier = Modifier.padding(1.dp),
+                            fontSize = 8.sp,
+                            lineHeight = 9.sp,
+                            overflow = TextOverflow.Ellipsis,
+                            color = Color.White,
+                        )
+                    }
+                }
             }
         }
 
-        Text(
+        if (!showTitles) Text(
             day.toString(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -285,5 +296,111 @@ private fun DayCell(
             fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Normal,
             color = if (hasExam) ExamRed else MaterialTheme.colorScheme.onSurface,
         )
+    }
+}
+@Composable
+private fun NavHeader(title: String, onBack: () -> Unit, onForward: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        // RTL: the first child sits on the right (back), the last on the left (forward).
+        IconButton(onClick = onBack) { Text("›", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        IconButton(onClick = onForward) { Text("‹", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+    }
+}
+
+fun weekStart(day: LocalDate): LocalDate = day.minusDays((day.dayOfWeek.value % 7).toLong())
+
+private val WEEK_CELL_HEIGHT = 440.dp
+private val WEEK_STRIP = 14.dp
+private val HOUR_COL = 18.dp
+
+@Composable
+fun WeekCalendar(
+    selectedDay: LocalDate,
+    events: Map<LocalDate, List<Event>>,
+    focus: EventGroup?,
+    onWeekChange: (LocalDate) -> Unit,
+    onDayClick: (LocalDate) -> Unit,
+) {
+    val today = LocalDate.now()
+    val hebrew = Locale("he", "IL")
+    val start = weekStart(selectedDay)
+    val end = start.plusDays(6)
+    fun monthName(d: LocalDate) = d.month.getDisplayName(TextStyle.FULL, hebrew)
+    val title = if (start.month == end.month) {
+        "${start.dayOfMonth}–${end.dayOfMonth} ב${monthName(end)} ${end.year}"
+    } else {
+        "${start.dayOfMonth} ב${monthName(start)} – ${end.dayOfMonth} ב${monthName(end)} ${end.year}"
+    }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        NavHeader(
+            title,
+            onBack = { onWeekChange(selectedDay.minusWeeks(1)) },
+            onForward = { onWeekChange(selectedDay.plusWeeks(1)) },
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Box(Modifier.width(HOUR_COL))
+            (0..6).forEach { i ->
+                val d = start.plusDays(i.toLong())
+                val hasExam = events[d].orEmpty().any { it.kind == EventKind.EXAM }
+                Column(
+                    Modifier.weight(1f).clickable { onDayClick(d) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        d.dayOfWeek.getDisplayName(TextStyle.NARROW, hebrew),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        d.dayOfMonth.toString(),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (d == selectedDay || d == today) FontWeight.Bold else FontWeight.Normal,
+                        color = when {
+                            hasExam -> ExamRed
+                            d == today -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            HourLabels(Modifier.width(HOUR_COL).height(WEEK_CELL_HEIGHT))
+            (0..6).forEach { i ->
+                val d = start.plusDays(i.toLong())
+                DayCell(
+                    day = d.dayOfMonth,
+                    events = events[d].orEmpty(),
+                    focus = focus,
+                    selected = d == selectedDay,
+                    isToday = d == today,
+                    onClick = { onDayClick(d) },
+                    modifier = Modifier.weight(1f).height(WEEK_CELL_HEIGHT),
+                    showTitles = true,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HourLabels(modifier: Modifier) {
+    BoxWithConstraints(modifier) {
+        val timelineH = maxHeight - WEEK_STRIP
+        val span = (DAY_END_MIN - DAY_START_MIN).toFloat()
+        for (h in 8..20 step 2) {
+            Text(
+                h.toString(),
+                modifier = Modifier.offset(y = WEEK_STRIP + timelineH * ((h * 60 - DAY_START_MIN) / span) - 6.dp),
+                fontSize = 9.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

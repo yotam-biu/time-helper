@@ -35,6 +35,7 @@ data class Event(
     val course: String = "",
     val kind: EventKind = EventKind.CLASS,
     val group: String = "other",
+    val group2: String = "",
     val start: LocalTime? = null,
     val end: LocalTime? = null,
     val note: String = "",
@@ -225,6 +226,7 @@ class ScheduleStore(context: Context) {
             kind = runCatching { EventKind.valueOf(o.optString("kind", "CLASS").uppercase()) }
                 .getOrDefault(EventKind.OTHER),
             group = o.optString("group", "other").ifBlank { "other" },
+            group2 = o.optString("group2", ""),
             start = o.optString("start").takeIf { it.isNotBlank() }?.let(LocalTime::parse),
             end = o.optString("end").takeIf { it.isNotBlank() }?.let(LocalTime::parse),
             note = o.optString("note", ""),
@@ -241,6 +243,7 @@ class ScheduleStore(context: Context) {
             .put("course", e.course)
             .put("kind", e.kind.name)
             .put("group", e.group)
+            .put("group2", e.group2)
             .put("note", e.note)
         e.start?.let { o.put("start", it.toString()) }
         e.end?.let { o.put("end", it.toString()) }

@@ -815,6 +815,9 @@ class MainActivity : ComponentActivity() {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(Modifier.size(10.dp).background(CategoryStyle.color(e.group), RoundedCornerShape(5.dp)))
+                            if (e.group2.isNotBlank()) {
+                                Box(Modifier.padding(start = 2.dp).size(10.dp).background(CategoryStyle.color(e.group2), RoundedCornerShape(5.dp)))
+                            }
                             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                                 Text(e.title, fontWeight = FontWeight.Medium)
                                 val meta = buildList {
@@ -837,6 +840,7 @@ class MainActivity : ComponentActivity() {
         val isNew = store.all().none { it.id == task.id }
         var title by remember(task.id) { mutableStateOf(task.title) }
         var group by remember(task.id) { mutableStateOf(task.group) }
+        var group2 by remember(task.id) { mutableStateOf(task.group2) }
         var dateText by remember(task.id) { mutableStateOf(task.date.format(inputDateFormat)) }
         var startText by remember(task.id) { mutableStateOf(task.start?.format(timeFormat).orEmpty()) }
         var endText by remember(task.id) { mutableStateOf(task.end?.format(timeFormat).orEmpty()) }
@@ -850,7 +854,6 @@ class MainActivity : ComponentActivity() {
                 title.isBlank() -> error = "הזן שם למשימה"
                 date == null -> error = "תאריך לא תקין"
                 start == null -> error = "צריך שעת התחלה, או ללחוץ התחל"
-                end != null && end == start -> error = "שעת הסיום צריכה להיות שונה משעת ההתחלה"
                 else -> {
                     val otherOngoing = store.all().any {
                         it.kind == EventKind.TASK && it.end == null && it.start != null && it.id != task.id
@@ -863,6 +866,7 @@ class MainActivity : ComponentActivity() {
                                 title = title.trim(),
                                 kind = EventKind.TASK,
                                 group = group,
+                                group2 = group2,
                                 date = date,
                                 start = start,
                                 end = end,
@@ -886,9 +890,23 @@ class MainActivity : ComponentActivity() {
                     if (categories.isEmpty()) {
                         Text("הקטגוריות יופיעו אחרי סנכרון מ-Drive.", style = MaterialTheme.typography.bodySmall)
                     } else {
+                        Text("עד שתי קטגוריות", style = MaterialTheme.typography.labelSmall)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             categories.forEach { g ->
-                                FilterChip(selected = group == g.id, onClick = { group = g.id }, label = { Text(g.label) })
+                                val selected = group == g.id || group2 == g.id
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        when {
+                                            group == g.id -> { group = group2; group2 = "" }
+                                            group2 == g.id -> group2 = ""
+                                            group.isBlank() || group == "other" -> group = g.id
+                                            group2.isBlank() -> group2 = g.id
+                                            else -> group2 = g.id
+                                        }
+                                    },
+                                    label = { Text(g.label) },
+                                )
                             }
                         }
                     }
@@ -897,19 +915,26 @@ class MainActivity : ComponentActivity() {
                         label = { Text("תאריך (יום/חודש/שנה)") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
-                    OutlinedTextField(startText, { startText = it; error = null }, label = { Text("שעת התחלה") }, placeholder = { Text("09:00") }, singleLine = true)
-                    OutlinedButton(onClick = {
-                        startText = LocalTime.now().format(timeFormat)
-                        endText = ""
-                        persist(LocalTime.now().withSecond(0).withNano(0), null, close = true)
-                    }, modifier = Modifier.fillMaxWidth()) { Text("התחל") }
-                    OutlinedTextField(endText, { endText = it; error = null }, label = { Text("שעת סיום") }, placeholder = { Text("10:00") }, singleLine = true)
-                    OutlinedButton(onClick = {
-                        val start = parseTime(startText)
-                        val end = LocalTime.now().withSecond(0).withNano(0)
-                        endText = end.format(timeFormat)
-                        persist(start, end, close = true)
-                    }, modifier = Modifier.fillMaxWidth()) { Text("סיים") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedTextField(startText, { startText = it; error = null }, label = { Text("התחלה") }, placeholder = { Text("09:00") }, singleLine = true)
+                            OutlinedButton(onClick = {
+                                startText = LocalTime.now().format(timeFormat)
+                                endText = ""
+                                persist(LocalTime.now().withSecond(0).withNano(0), null, close = true)
+                            }, modifier = Modifier.fillMaxWidth()) { Text("התחל") }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedTextField(endText, { endText = it; error = null }, label = { Text("סיום") }, placeholder = { Text("10:00") }, singleLine = true)
+                            OutlinedButton(onClick = {
+                                val start = parseTime(startText)
+                                var end = LocalTime.now().withSecond(0).withNano(0)
+                                if (start != null && end == start) end = start.plusMinutes(1)
+                                endText = end.format(timeFormat)
+                                persist(start, end, close = true)
+                            }, modifier = Modifier.fillMaxWidth()) { Text("סיים") }
+                        }
+                    }
                     OutlinedTextField(note, { note = it }, label = { Text("הערות") })
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     if (!isNew) {
@@ -921,7 +946,10 @@ class MainActivity : ComponentActivity() {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    persist(parseTime(startText), parseTime(endText).takeIf { endText.isNotBlank() }, close = true)
+                    val start = parseTime(startText)
+                    var end = parseTime(endText).takeIf { endText.isNotBlank() }
+                    if (start != null && end != null && end == start) end = start.plusMinutes(1)
+                    persist(start, end, close = true)
                 }) { Text("שמור") }
             },
             dismissButton = { TextButton(onClick = onDone) { Text("ביטול") } },

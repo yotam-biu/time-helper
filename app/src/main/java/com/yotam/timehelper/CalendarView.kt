@@ -167,6 +167,7 @@ private fun layoutSlots(events: List<Event>, day: LocalDate): List<Slot> {
             e.kind == EventKind.TASK && e.end == null -> ongoingEnd(day, s)
             rawEnd == null -> s + fallback
             rawEnd > s -> rawEnd
+            rawEnd == s -> s + 1 // a one-minute task still gets a mark
             else -> DAY_END_MIN // crossed midnight: draw until the end of the visible day
         }
         Slot(e, s, end)
@@ -285,19 +286,26 @@ private fun DayCell(
                 val colW = w / s.columns
                 // offset() mirrors in RTL, so column 0 sits on the right like the timetable.
                 val x = colW * s.column
+                val rawH = timelineH * (y1 - y0)
+                val drawH = if (rawH < 2.dp) 2.dp else rawH
+                val groups = listOf(s.event.group, s.event.group2).filter { it.isNotBlank() }.distinct()
                 Box(
                     Modifier
                         .offset(x = x, y = top + timelineH * y0)
                         .width(colW)
-                        .height(timelineH * (y1 - y0))
-                        .padding(horizontal = 0.5.dp, vertical = 0.5.dp)
-                        .background(tint(s.event.group, 0.75f), RoundedCornerShape(2.dp))
+                        .height(drawH)
+                        .padding(horizontal = 0.5.dp)
                         .then(
                             if (s.event.kind == EventKind.EXAM) Modifier.border(1.5.dp, ExamRed, RoundedCornerShape(2.dp))
                             else Modifier,
                         ),
                 ) {
-                    if (showTitles) {
+                    Row(Modifier.fillMaxWidth().height(drawH)) {
+                        groups.ifEmpty { listOf(s.event.group) }.forEach { g ->
+                            Box(Modifier.weight(1f).height(drawH).background(tint(g, 0.75f)))
+                        }
+                    }
+                    if (showTitles && drawH >= 12.dp) {
                         Text(
                             s.event.title,
                             modifier = Modifier.padding(1.dp),

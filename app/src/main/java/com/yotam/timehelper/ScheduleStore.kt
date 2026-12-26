@@ -26,6 +26,8 @@ enum class EventGroup(val label: String) {
     OTHER("אחר"),
 }
 
+data class RunningTask(val title: String, val startedAt: Long)
+
 data class Event(
     val id: String,
     val date: LocalDate,
@@ -66,7 +68,35 @@ class ScheduleStore(context: Context) {
     }
 
     fun upcoming(from: LocalDate = LocalDate.now(), limit: Int = 30): List<Event> =
-        all().filter { !it.date.isBefore(from) }.take(limit)
+        all().filter { it.kind != EventKind.TASK && !it.date.isBefore(from) }.take(limit)
+
+    fun taskHistory(limit: Int = 12): List<Event> =
+        all().filter { it.kind == EventKind.TASK }
+            .sortedWith(compareByDescending<Event> { it.date }.thenByDescending { it.end ?: it.start ?: LocalTime.MIN })
+            .take(limit)
+
+    fun runningTask(): RunningTask? {
+        val title = prefs.getString(KEY_TIMER_TITLE, null) ?: return null
+        val started = prefs.getLong(KEY_TIMER_STARTED, 0L)
+        if (started <= 0L) return null
+        return RunningTask(title, started)
+    }
+
+    fun startTask(title: String) {
+        prefs.edit()
+            .putString(KEY_TIMER_TITLE, title)
+            .putLong(KEY_TIMER_STARTED, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun setRunningStart(startedAt: Long) {
+        if (runningTask() == null) return
+        prefs.edit().putLong(KEY_TIMER_STARTED, startedAt).apply()
+    }
+
+    fun clearRunningTask() {
+        prefs.edit().remove(KEY_TIMER_TITLE).remove(KEY_TIMER_STARTED).apply()
+    }
 
     fun courses(): List<String> = all().map { it.course }.filter { it.isNotBlank() }.distinct().sorted()
 
@@ -198,5 +228,7 @@ class ScheduleStore(context: Context) {
         private const val PREFS = "schedule"
         private const val KEY_EVENTS = "events"
         private const val KEY_UPDATED_AT = "updated_at"
+        private const val KEY_TIMER_TITLE = "timer_title"
+        private const val KEY_TIMER_STARTED = "timer_started"
     }
 }

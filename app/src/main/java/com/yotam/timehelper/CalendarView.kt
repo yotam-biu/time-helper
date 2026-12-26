@@ -153,7 +153,12 @@ private fun layoutSlots(events: List<Event>): List<Slot> {
     val slots = events.filter { it.start != null }.map { e ->
         val s = e.start!!.toSecondOfDay() / 60
         val fallback = if (e.kind == EventKind.EXAM) 180 else 60
-        val end = e.end?.toSecondOfDay()?.div(60)?.takeIf { it > s } ?: (s + fallback)
+        val rawEnd = e.end?.toSecondOfDay()?.div(60)
+        val end = when {
+            rawEnd == null -> s + fallback
+            rawEnd > s -> rawEnd
+            else -> DAY_END_MIN // crossed midnight: draw until the end of the visible day
+        }
         Slot(e, s, end)
     }.sortedWith(compareBy({ it.startMin }, { -it.endMin }))
 

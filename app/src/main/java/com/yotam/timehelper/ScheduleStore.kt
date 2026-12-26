@@ -18,13 +18,13 @@ enum class EventKind(val label: String) {
     OTHER("אחר"),
 }
 
-enum class EventGroup(val label: String) {
-    GROUP("קטגוריה"),
-    GROUP("קטגוריה"),
-    GROUP("קטגוריה"),
-    VACATION("חופשה"),
-    OTHER("אחר"),
-}
+/** A calendar category. Names and colors live only on the device and in Drive. */
+data class Category(
+    val id: String,
+    val label: String,
+    val color: Long,
+    val vacation: Boolean = false,
+)
 
 data class RunningTask(val title: String, val startedAt: Long)
 
@@ -34,7 +34,7 @@ data class Event(
     val title: String,
     val course: String = "",
     val kind: EventKind = EventKind.CLASS,
-    val group: EventGroup = EventGroup.OTHER,
+    val group: String = "other",
     val start: LocalTime? = null,
     val end: LocalTime? = null,
     val note: String = "",
@@ -127,13 +127,36 @@ class ScheduleStore(context: Context) {
         return incoming.size
     }
 
+    fun categories(): List<Category> {
+        val arr = JSONArray(prefs.getString(KEY_CATEGORIES, "[]") ?: "[]")
+        return buildList {
+            for (i in 0 until arr.length()) {
+                categoryFromJson(arr.getJSONObject(i))?.let(::add)
+            }
+        }
+    }
+
+    fun saveCategories(items: List<Category>) {
+        val arr = JSONArray()
+        items.forEach { arr.put(categoryToJson(it)) }
+        prefs.edit()
+            .putString(KEY_CATEGORIES, arr.toString())
+            .putLong(KEY_UPDATED_AT, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun category(id: String): Category? = categories().find { it.id == id }
+
     fun localUpdatedAt(): Long = prefs.getLong(KEY_UPDATED_AT, 0L)
 
     fun toSnapshotJson(): JSONObject {
         val arr = JSONArray()
         all().forEach { arr.put(eventToJson(it)) }
+        val cats = JSONArray()
+        categories().forEach { cats.put(categoryToJson(it)) }
         return JSONObject()
             .put("updatedAt", localUpdatedAt().takeIf { it > 0 } ?: System.currentTimeMillis())
+            .put("categories", cats)
             .put("events", arr)
     }
 
@@ -145,10 +168,11 @@ class ScheduleStore(context: Context) {
             return false
         }
         val arr = json.optJSONArray("events") ?: JSONArray()
-        prefs.edit()
+        val edit = prefs.edit()
             .putString(KEY_EVENTS, arr.toString())
             .putLong(KEY_UPDATED_AT, remoteUpdated.takeIf { it > 0 } ?: System.currentTimeMillis())
-            .apply()
+        json.optJSONArray("categories")?.let { edit.putString(KEY_CATEGORIES, it.toString()) }
+        edit.apply()
         return true
     }
 
@@ -200,8 +224,7 @@ class ScheduleStore(context: Context) {
             course = o.optString("course", ""),
             kind = runCatching { EventKind.valueOf(o.optString("kind", "CLASS").uppercase()) }
                 .getOrDefault(EventKind.OTHER),
-            group = runCatching { EventGroup.valueOf(o.optString("group", "OTHER").uppercase()) }
-                .getOrDefault(EventGroup.OTHER),
+            group = o.optString("group", "other").ifBlank { "other" },
             start = o.optString("start").takeIf { it.isNotBlank() }?.let(LocalTime::parse),
             end = o.optString("end").takeIf { it.isNotBlank() }?.let(LocalTime::parse),
             note = o.optString("note", ""),
@@ -224,10 +247,31 @@ class ScheduleStore(context: Context) {
         return o
     }
 
+
+    private fun categoryFromJson(o: JSONObject): Category? = try {
+        val id = o.optString("id").ifBlank { return null }
+        Category(
+            id = id,
+            label = o.optString("label", id),
+            color = o.optLong("color", 0xFF8D8D8D),
+            vacation = o.optBoolean("vacation", false),
+        )
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun categoryToJson(c: Category): JSONObject =
+        JSONObject()
+            .put("id", c.id)
+            .put("label", c.label)
+            .put("color", c.color)
+            .put("vacation", c.vacation)
+
     companion object {
         private const val PREFS = "schedule"
         private const val KEY_EVENTS = "events"
         private const val KEY_UPDATED_AT = "updated_at"
+        private const val KEY_CATEGORIES = "categories"
         private const val KEY_TIMER_TITLE = "timer_title"
         private const val KEY_TIMER_STARTED = "timer_started"
     }

@@ -36,18 +36,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
 
-val EventGroup.color: Color
-    get() = when (this) {
-        EventGroup.GROUP -> Color(0xFF2E9D5B)
-        EventGroup.GROUP -> Color(0xFF8E6BBF)
-        EventGroup.GROUP -> Color(0xFF2B7BD6)
-        EventGroup.VACATION -> Color(0xFFE0A526)
-        EventGroup.OTHER -> Color(0xFF8D8D8D)
+private val FallbackGray = Color(0xFF8D8D8D)
+
+/** Category look, filled from the private Drive snapshot. Empty until the first sync. */
+object CategoryStyle {
+    var all: List<Category> = emptyList()
+        private set
+    private var byId: Map<String, Category> = emptyMap()
+
+    fun update(items: List<Category>) {
+        all = items
+        byId = items.associateBy { it.id }
     }
+
+    fun color(id: String): Color = byId[id]?.let { Color(it.color) } ?: FallbackGray
+    fun isVacation(id: String): Boolean = byId[id]?.vacation == true
+}
 
 private val ExamRed = Color(0xFFD32F2F)
 
@@ -59,18 +68,18 @@ private const val DAY_END_MIN = 21 * 60
 fun isStudyDay(events: List<Event>) = events.any { it.kind == EventKind.CLASS || it.kind == EventKind.EXAM }
 
 @Composable
-fun GroupLegend(focus: EventGroup?, onFocus: (EventGroup?) -> Unit) {
+fun GroupLegend(focus: String?, onFocus: (String?) -> Unit) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        EventGroup.entries.forEach { g ->
+        CategoryStyle.all.forEach { g ->
             FilterChip(
-                selected = focus == g,
-                onClick = { onFocus(if (focus == g) null else g) },
+                selected = focus == g.id,
+                onClick = { onFocus(if (focus == g.id) null else g.id) },
                 label = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(10.dp).background(g.color, CircleShape))
+                        Box(Modifier.size(10.dp).background(CategoryStyle.color(g.id), CircleShape))
                         Text(" " + g.label, fontSize = 12.sp)
                     }
                 },
@@ -84,7 +93,7 @@ fun MonthCalendar(
     month: YearMonth,
     selectedDay: LocalDate,
     events: Map<LocalDate, List<Event>>,
-    focus: EventGroup?,
+    focus: String?,
     onMonthChange: (YearMonth) -> Unit,
     onDayClick: (LocalDate) -> Unit,
 ) {
@@ -128,7 +137,7 @@ fun MonthCalendar(
                         if (dayNum in 1..daysInMonth) {
                             val date = month.atDay(dayNum)
                             DayCell(
-                                day = dayNum,
+                                date = date,
                                 events = events[date].orEmpty(),
                                 focus = focus,
                                 selected = date == selectedDay,
@@ -149,12 +158,13 @@ fun MonthCalendar(
 private data class Slot(val event: Event, val startMin: Int, val endMin: Int, var column: Int = 0, var columns: Int = 1)
 
 /** Assign side-by-side columns to overlapping timed events (classic calendar layout). */
-private fun layoutSlots(events: List<Event>): List<Slot> {
+private fun layoutSlots(events: List<Event>, day: LocalDate): List<Slot> {
     val slots = events.filter { it.start != null }.map { e ->
         val s = e.start!!.toSecondOfDay() / 60
         val fallback = if (e.kind == EventKind.EXAM) 180 else 60
         val rawEnd = e.end?.toSecondOfDay()?.div(60)
         val end = when {
+            e.kind == EventKind.TASK && e.end == null -> ongoingEnd(day, s)
             rawEnd == null -> s + fallback
             rawEnd > s -> rawEnd
             else -> DAY_END_MIN // crossed midnight: draw until the end of the visible day
@@ -188,11 +198,21 @@ private fun layoutSlots(events: List<Event>): List<Slot> {
     return slots
 }
 
+private fun ongoingEnd(day: LocalDate, startMin: Int): Int {
+    val today = LocalDate.now()
+    val nowMin = LocalTime.now().toSecondOfDay() / 60
+    return when {
+        day.isBefore(today) -> DAY_END_MIN
+        day.isAfter(today) -> (startMin + 30).coerceAtMost(DAY_END_MIN)
+        else -> nowMin.coerceAtLeast(startMin + 1)
+    }
+}
+
 @Composable
 private fun DayCell(
-    day: Int,
+    date: LocalDate,
     events: List<Event>,
-    focus: EventGroup?,
+    focus: String?,
     selected: Boolean,
     isToday: Boolean,
     onClick: () -> Unit,
@@ -201,14 +221,15 @@ private fun DayCell(
 ) {
     val shape = RoundedCornerShape(8.dp)
     val studyDay = isStudyDay(events)
-    val vacation = !studyDay && events.any { it.group == EventGroup.VACATION }
-    val allDay = events.filter { it.start == null && it.group != EventGroup.VACATION }
-    val slots = layoutSlots(events)
+    val vacationId = events.firstOrNull { CategoryStyle.isVacation(it.group) }?.group
+    val vacation = !studyDay && vacationId != null
+    val allDay = events.filter { it.start == null && !CategoryStyle.isVacation(it.group) }
+    val slots = layoutSlots(events, date)
     val hasExam = events.any { it.kind == EventKind.EXAM }
 
-    fun tint(g: EventGroup, strong: Float): Color {
+    fun tint(g: String, strong: Float): Color {
         val dim = focus != null && focus != g
-        return if (dim) Color(0xFFBDBDBD).copy(alpha = 0.18f) else g.color.copy(alpha = strong)
+        return if (dim) Color(0xFFBDBDBD).copy(alpha = 0.18f) else CategoryStyle.color(g).copy(alpha = strong)
     }
 
     val borderColor = when {
@@ -220,7 +241,7 @@ private fun DayCell(
     BoxWithConstraints(
         modifier
             .clip(shape)
-            .background(if (vacation) tint(EventGroup.VACATION, 0.35f) else Color.Transparent)
+            .background(if (vacation) tint(vacationId ?: "", 0.35f) else Color.Transparent)
             .border(if (selected) 2.dp else if (isToday) 1.5.dp else 0.5.dp, borderColor, shape)
             .clickable(onClick = onClick),
     ) {
@@ -291,7 +312,7 @@ private fun DayCell(
         }
 
         if (!showTitles) Text(
-            day.toString(),
+            date.dayOfMonth.toString(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = top + 1.dp)
@@ -327,7 +348,7 @@ private val HOUR_COL = 18.dp
 fun WeekCalendar(
     selectedDay: LocalDate,
     events: Map<LocalDate, List<Event>>,
-    focus: EventGroup?,
+    focus: String?,
     onWeekChange: (LocalDate) -> Unit,
     onDayClick: (LocalDate) -> Unit,
 ) {
@@ -380,7 +401,7 @@ fun WeekCalendar(
             (0..6).forEach { i ->
                 val d = start.plusDays(i.toLong())
                 DayCell(
-                    day = d.dayOfMonth,
+                    date = d,
                     events = events[d].orEmpty(),
                     focus = focus,
                     selected = d == selectedDay,

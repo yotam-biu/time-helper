@@ -107,13 +107,11 @@ class MainActivity : ComponentActivity() {
     private var editing by mutableStateOf<Event?>(null)
     private var showCourses by mutableStateOf(false)
     private var infoMessage by mutableStateOf<String?>(null)
-    private var focus by mutableStateOf<EventGroup?>(null)
-    private var runningTask by mutableStateOf<RunningTask?>(null)
+    private var focus by mutableStateOf<String?>(null)
+    private var categories by mutableStateOf<List<Category>>(emptyList())
     private var taskHistory by mutableStateOf<List<Event>>(emptyList())
-    private var showStartTask by mutableStateOf(false)
-    private var showManualTask by mutableStateOf(false)
-    private var showEditStart by mutableStateOf(false)
-    private var pendingStartTitle by mutableStateOf<String?>(null)
+    private var editingTask by mutableStateOf<Event?>(null)
+    private var showCategories by mutableStateOf(false)
 
     private var versionName by mutableStateOf("")
     private var updateMessage by mutableStateOf<String?>(null)
@@ -226,7 +224,8 @@ class MainActivity : ComponentActivity() {
         dayEvents = store.forDay(selectedDay)
         upcoming = store.upcoming(limit = 10)
         courses = store.courses()
-        runningTask = store.runningTask()
+        categories = store.categories()
+        CategoryStyle.update(categories)
         taskHistory = store.taskHistory()
         driveFolderUrl = driveSync.folderUrl
     }
@@ -525,7 +524,7 @@ class MainActivity : ComponentActivity() {
                 if (dayEvents.isEmpty()) {
                     item { Text("אין אירועים ביום הזה.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
-                items(dayEvents, key = { "day-" + it.id }) { e -> EventRow(e, showDate = false) { editing = e } }
+                items(dayEvents, key = { "day-" + it.id }) { e -> EventRow(e, showDate = false) { if (e.kind == EventKind.TASK) editingTask = e else editing = e } }
 
                 item {
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
@@ -571,26 +570,9 @@ class MainActivity : ComponentActivity() {
         }
 
         editing?.let { e -> EditEventDialog(e, onDone = { editing = null }) }
+        editingTask?.let { e -> TaskDialog(e, onDone = { editingTask = null }) }
         if (showCourses) CoursesDialog(onDone = { showCourses = false })
-        if (showStartTask) StartTaskDialog(onDone = { showStartTask = false })
-        if (showManualTask) ManualTaskDialog(onDone = { showManualTask = false })
-        if (showEditStart) EditRunningStartDialog(onDone = { showEditStart = false })
-        pendingStartTitle?.let { title ->
-            AlertDialog(
-                onDismissRequest = { pendingStartTitle = null },
-                title = { Text("יש משימה פעילה") },
-                text = { Text("לסיים את «${runningTask?.title.orEmpty()}» ולהתחיל את «$title»?") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        finishRunningTask()
-                        store.startTask(title)
-                        pendingStartTitle = null
-                        changed()
-                    }) { Text("סיים והתחל") }
-                },
-                dismissButton = { TextButton(onClick = { pendingStartTitle = null }) { Text("ביטול") } },
-            )
-        }
+        if (showCategories) CategoriesDialog(onDone = { showCategories = false })
 
         pendingUpdate?.let { info ->
             AlertDialog(
@@ -620,6 +602,7 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            IconButton(onClick = { showCategories = true }) { Text("🏷", fontSize = 18.sp) }
             IconButton(onClick = { showCourses = true }) { Text("📚", fontSize = 20.sp) }
             IconButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/*", "*/*")) }) {
                 Text("📥", fontSize = 20.sp)
@@ -636,7 +619,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun EventRow(e: Event, showDate: Boolean, onClick: () -> Unit) {
-        val color = if (e.kind == EventKind.EXAM) Color(0xFFB3261E) else e.group.color
+        val color = if (e.kind == EventKind.EXAM) Color(0xFFB3261E) else CategoryStyle.color(e.group)
         Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
             Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
                 Box(
@@ -660,7 +643,7 @@ class MainActivity : ComponentActivity() {
                     if (meta.isNotBlank()) {
                         Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (e.note.isNotBlank()) Text(e.note, style = MaterialTheme.typography.bodySmall)
+                    if (e.note.isNotBlank() && e.kind != EventKind.TASK) Text(e.note, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -706,8 +689,8 @@ class MainActivity : ComponentActivity() {
                         Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        EventGroup.entries.forEach { g ->
-                            FilterChip(selected = group == g, onClick = { group = g }, label = { Text(g.label) })
+                        categories.forEach { g ->
+                            FilterChip(selected = group == g.id, onClick = { group = g.id }, label = { Text(g.label) })
                         }
                     }
                     OutlinedTextField(
@@ -796,49 +779,49 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun TaskTimerCard() {
-        val running = runningTask
+        val ongoing = taskHistory.firstOrNull { it.end == null && it.start != null }
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-        LaunchedEffect(running?.startedAt) {
-            while (runningTask != null) {
+        LaunchedEffect(ongoing?.id) {
+            while (taskHistory.any { it.kind == EventKind.TASK && it.end == null && it.start != null }) {
                 now = System.currentTimeMillis()
                 delay(1000)
             }
         }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("שעון משימות", style = MaterialTheme.typography.titleMedium)
-                if (running == null) {
+                Text("משימות", style = MaterialTheme.typography.titleMedium)
+                if (ongoing != null) {
+                    Text(ongoing.title.ifBlank { "משימה פעילה" }, fontWeight = FontWeight.SemiBold)
+                    val started = ongoing.date.atTime(ongoing.start).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                    Text(formatElapsed(now - started), style = MaterialTheme.typography.headlineMedium)
+                    Text("פעילה מ-${ongoing.start!!.format(timeFormat)}", style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { showStartTask = true }) { Text("התחל משימה") }
-                        OutlinedButton(onClick = { showManualTask = true }) { Text("רישום ידני") }
+                        Button(onClick = { editingTask = ongoing }) { Text("פתח") }
+                        OutlinedButton(onClick = {
+                            store.upsert(ongoing.copy(end = LocalTime.now().withSecond(0).withNano(0)))
+                            changed()
+                        }) { Text("סיים") }
                     }
-                } else {
-                    Text(running.title, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        formatElapsed(now - running.startedAt),
-                        style = MaterialTheme.typography.headlineMedium,
-                    )
-                    TextButton(onClick = { showEditStart = true }) {
-                        Text("התחלה: ${formatClock(running.startedAt)} · שנה")
-                    }
-                    Button(onClick = { finishRunningTask(); changed() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("סיים")
-                    }
+                }
+                Button(onClick = { editingTask = newTask(selectedDay) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("משימה")
                 }
                 if (taskHistory.isNotEmpty()) {
                     HorizontalDivider()
                     Text("היסטוריה", style = MaterialTheme.typography.labelLarge)
                     taskHistory.forEach { e ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { editing = e }.padding(vertical = 4.dp),
+                            Modifier.fillMaxWidth().clickable { editingTask = e }.padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(Modifier.weight(1f)) {
+                            Box(Modifier.size(10.dp).background(CategoryStyle.color(e.group), RoundedCornerShape(5.dp)))
+                            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                                 Text(e.title, fontWeight = FontWeight.Medium)
                                 val meta = buildList {
                                     add(shortDate(e.date))
+                                    if (e.end == null && e.start != null) add("פעילה")
                                     timeRange(e)?.let(::add)
-                                    taskDuration(e)?.let(::add)
+                                    if (e.end != null) taskDuration(e)?.let(::add)
                                 }.joinToString(" · ")
                                 Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -850,156 +833,164 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun StartTaskDialog(onDone: () -> Unit) {
-        var title by remember { mutableStateOf("") }
-        var error by remember { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = onDone,
-            title = { Text("התחל משימה") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(title, { title = it; error = null }, label = { Text("שם המשימה") }, singleLine = true)
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val name = title.trim()
-                    if (name.isEmpty()) {
-                        error = "הזן שם למשימה"
-                    } else if (store.runningTask() != null) {
-                        pendingStartTitle = name
-                        onDone()
-                    } else {
-                        store.startTask(name)
-                        onDone()
-                        refresh()
-                    }
-                }) { Text("התחל") }
-            },
-            dismissButton = { TextButton(onClick = onDone) { Text("ביטול") } },
-        )
-    }
+    private fun TaskDialog(task: Event, onDone: () -> Unit) {
+        val isNew = store.all().none { it.id == task.id }
+        var title by remember(task.id) { mutableStateOf(task.title) }
+        var group by remember(task.id) { mutableStateOf(task.group) }
+        var dateText by remember(task.id) { mutableStateOf(task.date.format(inputDateFormat)) }
+        var startText by remember(task.id) { mutableStateOf(task.start?.format(timeFormat).orEmpty()) }
+        var endText by remember(task.id) { mutableStateOf(task.end?.format(timeFormat).orEmpty()) }
+        var note by remember(task.id) { mutableStateOf(task.note) }
+        var error by remember(task.id) { mutableStateOf<String?>(null) }
+        var confirmDelete by remember(task.id) { mutableStateOf(false) }
 
-    @Composable
-    private fun ManualTaskDialog(onDone: () -> Unit) {
-        var title by remember { mutableStateOf("") }
-        var dateText by remember { mutableStateOf(LocalDate.now().format(inputDateFormat)) }
-        var startText by remember { mutableStateOf("") }
-        var endText by remember { mutableStateOf("") }
-        var error by remember { mutableStateOf<String?>(null) }
+        fun persist(start: LocalTime?, end: LocalTime?, close: Boolean) {
+            val date = parseDate(dateText)
+            when {
+                title.isBlank() -> error = "הזן שם למשימה"
+                date == null -> error = "תאריך לא תקין"
+                start == null -> error = "צריך שעת התחלה, או ללחוץ התחל"
+                end != null && end == start -> error = "שעת הסיום צריכה להיות שונה משעת ההתחלה"
+                else -> {
+                    val otherOngoing = store.all().any {
+                        it.kind == EventKind.TASK && it.end == null && it.start != null && it.id != task.id
+                    }
+                    if (end == null && otherOngoing) {
+                        error = "יש כבר משימה פעילה. סיים אותה קודם"
+                    } else {
+                        store.upsert(
+                            task.copy(
+                                title = title.trim(),
+                                kind = EventKind.TASK,
+                                group = group,
+                                date = date,
+                                start = start,
+                                end = end,
+                                note = note.trim(),
+                            ),
+                        )
+                        selectDay(date)
+                        changed()
+                        if (close) onDone()
+                    }
+                }
+            }
+        }
+
         AlertDialog(
             onDismissRequest = onDone,
-            title = { Text("רישום ידני") },
+            title = { Text(if (isNew) "משימה חדשה" else "עריכת משימה") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(title, { title = it; error = null }, label = { Text("שם המשימה") }, singleLine = true)
+                    if (categories.isEmpty()) {
+                        Text("הקטגוריות יופיעו אחרי סנכרון מ-Drive.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            categories.forEach { g ->
+                                FilterChip(selected = group == g.id, onClick = { group = g.id }, label = { Text(g.label) })
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         dateText, { dateText = it; error = null },
                         label = { Text("תאריך (יום/חודש/שנה)") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(startText, { startText = it; error = null }, label = { Text("התחלה") }, placeholder = { Text("09:00") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(endText, { endText = it; error = null }, label = { Text("סיום") }, placeholder = { Text("10:00") }, singleLine = true, modifier = Modifier.weight(1f))
-                    }
+                    OutlinedTextField(startText, { startText = it; error = null }, label = { Text("שעת התחלה") }, placeholder = { Text("09:00") }, singleLine = true)
+                    OutlinedButton(onClick = {
+                        startText = LocalTime.now().format(timeFormat)
+                        endText = ""
+                        persist(LocalTime.now().withSecond(0).withNano(0), null, close = true)
+                    }, modifier = Modifier.fillMaxWidth()) { Text("התחל") }
+                    OutlinedTextField(endText, { endText = it; error = null }, label = { Text("שעת סיום") }, placeholder = { Text("10:00") }, singleLine = true)
+                    OutlinedButton(onClick = {
+                        val start = parseTime(startText)
+                        val end = LocalTime.now().withSecond(0).withNano(0)
+                        endText = end.format(timeFormat)
+                        persist(start, end, close = true)
+                    }, modifier = Modifier.fillMaxWidth()) { Text("סיים") }
+                    OutlinedTextField(note, { note = it }, label = { Text("הערות") })
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    if (!isNew) {
+                        TextButton(onClick = { confirmDelete = true }) {
+                            Text("מחק משימה", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val date = parseDate(dateText)
-                    val start = parseTime(startText)
-                    val end = parseTime(endText)
-                    when {
-                        title.isBlank() -> error = "הזן שם למשימה"
-                        date == null -> error = "תאריך לא תקין"
-                        start == null -> error = "שעת התחלה לא תקינה"
-                        end == null -> error = "שעת סיום לא תקינה"
-                        start == end -> error = "שעת הסיום צריכה להיות שונה משעת ההתחלה"
-                        else -> {
-                            saveTask(title.trim(), date, start, end)
-                            selectDay(date)
-                            changed()
-                            onDone()
-                        }
-                    }
+                    persist(parseTime(startText), parseTime(endText).takeIf { endText.isNotBlank() }, close = true)
                 }) { Text("שמור") }
             },
             dismissButton = { TextButton(onClick = onDone) { Text("ביטול") } },
         )
+        if (confirmDelete) {
+            AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                title = { Text("למחוק את המשימה?") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        store.delete(task.id)
+                        changed()
+                        confirmDelete = false
+                        onDone()
+                    }) { Text("מחק", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("ביטול") } },
+            )
+        }
     }
 
     @Composable
-    private fun EditRunningStartDialog(onDone: () -> Unit) {
-        val running = runningTask ?: return
-        val start = millisToLocal(running.startedAt)
-        var dateText by remember { mutableStateOf(start.toLocalDate().format(inputDateFormat)) }
-        var timeText by remember { mutableStateOf(start.toLocalTime().format(timeFormat)) }
-        var error by remember { mutableStateOf<String?>(null) }
+    private fun CategoriesDialog(onDone: () -> Unit) {
+        var label by remember { mutableStateOf("") }
+        var vacation by remember { mutableStateOf(false) }
+        val palette = listOf(0xFF2E9D5B, 0xFF8E6BBF, 0xFF2B7BD6, 0xFFE0A526, 0xFF8D8D8D, 0xFFC45C26, 0xFF3F4FA8)
+        var color by remember { mutableStateOf(palette.first()) }
         AlertDialog(
             onDismissRequest = onDone,
-            title = { Text("שעת התחלה") },
+            title = { Text("קטגוריות") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(dateText, { dateText = it; error = null }, label = { Text("תאריך") }, singleLine = true)
-                    OutlinedTextField(timeText, { timeText = it; error = null }, label = { Text("שעה") }, placeholder = { Text("09:00") }, singleLine = true)
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (categories.isEmpty()) Text("אין קטגוריות עדיין. אפשר להוסיף כאן, או לסנכרן מ-Drive.")
+                    categories.forEach { c ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(12.dp).background(Color(c.color), RoundedCornerShape(6.dp)))
+                            Text(c.label + if (c.vacation) " · חופשה" else "", Modifier.weight(1f).padding(horizontal = 8.dp))
+                            TextButton(onClick = {
+                                store.saveCategories(categories.filterNot { it.id == c.id })
+                                changed()
+                            }) { Text("מחק", color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                    HorizontalDivider()
+                    OutlinedTextField(label, { label = it }, label = { Text("קטגוריה חדשה") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        palette.forEach { swatch ->
+                            Box(
+                                Modifier.size(22.dp).background(Color(swatch), RoundedCornerShape(11.dp))
+                                    .clickable { color = swatch }
+                                    .then(if (color == swatch) Modifier.padding(0.dp) else Modifier),
+                            )
+                        }
+                    }
+                    FilterChip(selected = vacation, onClick = { vacation = !vacation }, label = { Text("מסמנת חופשה") })
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val date = parseDate(dateText)
-                    val time = parseTime(timeText)
-                    val millis = if (date != null && time != null) {
-                        date.atTime(time).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                    } else null
-                    when {
-                        date == null -> error = "תאריך לא תקין"
-                        time == null -> error = "שעה לא תקינה"
-                        millis != null && millis > System.currentTimeMillis() -> error = "שעת ההתחלה לא יכולה להיות בעתיד"
-                        else -> {
-                            store.setRunningStart(millis!!)
-                            onDone()
-                            refresh()
-                        }
+                    val name = label.trim()
+                    if (name.isNotEmpty()) {
+                        store.saveCategories(categories + Category(store.newId(), name, color, vacation))
+                        label = ""
+                        vacation = false
+                        changed()
                     }
-                }) { Text("שמור") }
+                }) { Text("הוסף") }
             },
-            dismissButton = { TextButton(onClick = onDone) { Text("ביטול") } },
-        )
-    }
-
-    private fun finishRunningTask() {
-        val running = store.runningTask() ?: return
-        val zone = ZoneId.systemDefault()
-        val start = millisToLocal(running.startedAt)
-        var end = LocalDateTime.now(zone)
-        if (!end.isAfter(start)) end = start.plusMinutes(1)
-        val note = if (end.toLocalDate() != start.toLocalDate()) "נמשכה אל ${end.toLocalDate().format(inputDateFormat)}" else ""
-        saveTask(
-            running.title,
-            start.toLocalDate(),
-            start.toLocalTime().withSecond(0).withNano(0),
-            end.toLocalTime().withSecond(0).withNano(0),
-            note,
-        )
-        store.clearRunningTask()
-        selectDay(start.toLocalDate())
-    }
-
-    private fun saveTask(title: String, date: LocalDate, start: LocalTime, end: LocalTime, note: String = "") {
-        store.upsert(
-            Event(
-                id = "task-" + store.newId(),
-                date = date,
-                title = title,
-                kind = EventKind.TASK,
-                group = EventGroup.OTHER,
-                start = start,
-                end = end,
-                note = note,
-            ),
+            dismissButton = { TextButton(onClick = onDone) { Text("סגור") } },
         )
     }
 
@@ -1019,7 +1010,7 @@ class MainActivity : ComponentActivity() {
                         val range = "${shortDate(list.first().date)} – ${shortDate(list.last().date)}"
                         val exams = list.count { it.kind == EventKind.EXAM }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(12.dp).background(list.first().group.color, RoundedCornerShape(6.dp)))
+                            Box(Modifier.size(12.dp).background(CategoryStyle.color(list.first().group), RoundedCornerShape(6.dp)))
                             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                                 Text(c, fontWeight = FontWeight.SemiBold)
                                 Text(
@@ -1056,7 +1047,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun newEvent(day: LocalDate) = Event(id = store.newId(), date = day, title = "")
+    private fun newEvent(day: LocalDate) = Event(id = store.newId(), date = day, title = "", group = categories.firstOrNull()?.id ?: "other")
+
+    private fun newTask(day: LocalDate) = Event(
+        id = "task-" + store.newId(),
+        date = day,
+        title = "",
+        kind = EventKind.TASK,
+        group = categories.firstOrNull { !it.vacation }?.id ?: "other",
+    )
 }
 
 private val hebrew = Locale("he", "IL")
@@ -1074,6 +1073,7 @@ private fun shortDate(day: LocalDate): String =
 
 private fun timeRange(e: Event): String? = when {
     e.start != null && e.end != null -> "${e.start.format(timeFormat)}–${e.end.format(timeFormat)}"
+    e.start != null && e.kind == EventKind.TASK -> "${e.start.format(timeFormat)}–…"
     e.start != null -> e.start.format(timeFormat)
     else -> null
 }

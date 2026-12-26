@@ -663,7 +663,7 @@ class MainActivity : ComponentActivity() {
         var error by remember(event.id) { mutableStateOf<String?>(null) }
         var confirmDelete by remember(event.id) { mutableStateOf(false) }
 
-        AlertDialog(
+        if (!confirmDelete) AlertDialog(
             onDismissRequest = onDone,
             title = { Text(if (isNew) "אירוע חדש" else "עריכת אירוע") },
             text = {
@@ -763,7 +763,8 @@ class MainActivity : ComponentActivity() {
         if (confirmDelete) {
             AlertDialog(
                 onDismissRequest = { confirmDelete = false },
-                title = { Text("למחוק את האירוע?") },
+                title = { Text("אישור מחיקה") },
+                text = { Text("למחוק את האירוע «${event.title.ifBlank { event.course }}»? הפעולה לא תתבצע בלי האישור הזה.") },
                 confirmButton = {
                     TextButton(onClick = {
                         store.delete(event.id)
@@ -881,7 +882,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        AlertDialog(
+        if (!confirmDelete) AlertDialog(
             onDismissRequest = onDone,
             title = { Text(if (isNew) "משימה חדשה" else "עריכת משימה") },
             text = {
@@ -957,7 +958,8 @@ class MainActivity : ComponentActivity() {
         if (confirmDelete) {
             AlertDialog(
                 onDismissRequest = { confirmDelete = false },
-                title = { Text("למחוק את המשימה?") },
+                title = { Text("אישור מחיקה") },
+                text = { Text("למחוק את המשימה «${task.title}»? הפעולה לא תתבצע בלי האישור הזה.") },
                 confirmButton = {
                     TextButton(onClick = {
                         store.delete(task.id)
@@ -975,9 +977,10 @@ class MainActivity : ComponentActivity() {
     private fun CategoriesDialog(onDone: () -> Unit) {
         var label by remember { mutableStateOf("") }
         var vacation by remember { mutableStateOf(false) }
+        var toDelete by remember { mutableStateOf<Category?>(null) }
         val palette = listOf(0xFF2E9D5B, 0xFF8E6BBF, 0xFF2B7BD6, 0xFFE0A526, 0xFF8D8D8D, 0xFFC45C26, 0xFF3F4FA8)
         var color by remember { mutableStateOf(palette.first()) }
-        AlertDialog(
+        if (toDelete == null) AlertDialog(
             onDismissRequest = onDone,
             title = { Text("קטגוריות") },
             text = {
@@ -987,10 +990,9 @@ class MainActivity : ComponentActivity() {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(12.dp).background(Color(c.color), RoundedCornerShape(6.dp)))
                             Text(c.label + if (c.vacation) " · חופשה" else "", Modifier.weight(1f).padding(horizontal = 8.dp))
-                            TextButton(onClick = {
-                                store.saveCategories(categories.filterNot { it.id == c.id })
-                                changed()
-                            }) { Text("מחק", color = MaterialTheme.colorScheme.error) }
+                            TextButton(onClick = { toDelete = c }) {
+                                Text("מחק", color = MaterialTheme.colorScheme.error)
+                            }
                         }
                     }
                     HorizontalDivider()
@@ -1020,13 +1022,36 @@ class MainActivity : ComponentActivity() {
             },
             dismissButton = { TextButton(onClick = onDone) { Text("סגור") } },
         )
+        toDelete?.let { c ->
+            val used = store.all().count { it.group == c.id || it.group2 == c.id }
+            AlertDialog(
+                onDismissRequest = { toDelete = null },
+                title = { Text("אישור מחיקה") },
+                text = {
+                    Text(
+                        "למחוק את הקטגוריה «${c.label}»?" +
+                            if (used > 0) " היא מופיעה ב-$used אירועים. האירועים עצמם לא יימחקו, אבל יאבדו את הצבע שלה."
+                            else " הפעולה לא תתבצע בלי האישור הזה.",
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        store.saveCategories(categories.filterNot { it.id == c.id })
+                        if (focus == c.id) focus = null
+                        changed()
+                        toDelete = null
+                    }) { Text("מחק", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton(onClick = { toDelete = null }) { Text("ביטול") } },
+            )
+        }
     }
 
     @Composable
     private fun CoursesDialog(onDone: () -> Unit) {
         var toDelete by remember { mutableStateOf<String?>(null) }
         val all = store.all()
-        AlertDialog(
+        if (toDelete == null) AlertDialog(
             onDismissRequest = onDone,
             title = { Text("קורסים") },
             text = {
@@ -1062,7 +1087,11 @@ class MainActivity : ComponentActivity() {
         toDelete?.let { c ->
             AlertDialog(
                 onDismissRequest = { toDelete = null },
-                title = { Text("למחוק את כל האירועים של $c?") },
+                title = { Text("אישור מחיקה") },
+                text = {
+                    val n = store.all().count { it.course == c }
+                    Text("למחוק את הקורס «$c» ואת כל $n האירועים שלו? הפעולה לא תתבצע בלי האישור הזה.")
+                },
                 confirmButton = {
                     TextButton(onClick = {
                         store.deleteCourse(c)

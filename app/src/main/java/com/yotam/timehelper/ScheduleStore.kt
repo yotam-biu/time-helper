@@ -240,7 +240,7 @@ class ScheduleStore(context: Context) {
             .put("title", e.title)
             .put("course", e.course)
             .put("kind", e.kind.name)
-            .put("group", e.group.name)
+            .put("group", e.group)
             .put("note", e.note)
         e.start?.let { o.put("start", it.toString()) }
         e.end?.let { o.put("end", it.toString()) }

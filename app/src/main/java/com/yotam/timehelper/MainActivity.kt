@@ -781,13 +781,19 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun TaskTimerCard() {
         val ongoing = taskHistory.firstOrNull { it.end == null && it.start != null }
+            ?: store.all().firstOrNull { it.kind == EventKind.TASK && it.end == null && it.start != null }
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        var showHistory by remember { mutableStateOf(false) }
+        var showToday by remember { mutableStateOf(false) }
+        var summaryByCategory by remember { mutableStateOf(false) }
         LaunchedEffect(ongoing?.id) {
-            while (taskHistory.any { it.kind == EventKind.TASK && it.end == null && it.start != null }) {
+            while (store.all().any { it.kind == EventKind.TASK && it.end == null && it.start != null }) {
                 now = System.currentTimeMillis()
                 delay(1000)
             }
         }
+        val today = LocalDate.now()
+        val todayTasks = taskHistory.filter { it.date == today }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("משימות", style = MaterialTheme.typography.titleMedium)
@@ -807,31 +813,70 @@ class MainActivity : ComponentActivity() {
                 Button(onClick = { editingTask = newTask(selectedDay) }, modifier = Modifier.fillMaxWidth()) {
                     Text("משימה")
                 }
-                if (taskHistory.isNotEmpty()) {
-                    HorizontalDivider()
-                    Text("היסטוריה", style = MaterialTheme.typography.labelLarge)
-                    taskHistory.forEach { e ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { editingTask = e }.padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(10.dp).background(CategoryStyle.color(e.group), RoundedCornerShape(5.dp)))
-                            if (e.group2.isNotBlank()) {
-                                Box(Modifier.padding(start = 2.dp).size(10.dp).background(CategoryStyle.color(e.group2), RoundedCornerShape(5.dp)))
-                            }
-                            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                                Text(e.title.ifBlank { "משימה ללא שם" }, fontWeight = FontWeight.Medium)
-                                val meta = buildList {
-                                    add(shortDate(e.date))
-                                    if (e.end == null && e.start != null) add("פעילה")
-                                    timeRange(e)?.let(::add)
-                                    if (e.end != null) taskDuration(e)?.let(::add)
-                                }.joinToString(" · ")
-                                Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+
+                HorizontalDivider()
+                Text("סיכום", style = MaterialTheme.typography.labelLarge)
+                val totalMin = taskHistory.sumOf { taskMinutes(it, now) }
+                Text("סה״כ ${formatMinutes(totalMin)}", fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = !summaryByCategory, onClick = { summaryByCategory = false }, label = { Text("הכול") })
+                    FilterChip(selected = summaryByCategory, onClick = { summaryByCategory = true }, label = { Text("לפי קטגוריה") })
+                }
+                if (summaryByCategory) {
+                    val byCat = taskHistory.groupBy { it.group }.mapValues { (_, list) -> list.sumOf { taskMinutes(it, now) } }
+                        .entries.sortedByDescending { it.value }
+                    if (byCat.isEmpty()) {
+                        Text("אין עדיין זמן רשום.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    byCat.forEach { (id, minutes) ->
+                        val label = categories.find { it.id == id }?.label ?: "ללא קטגוריה"
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(10.dp).background(CategoryStyle.color(id), RoundedCornerShape(5.dp)))
+                            Text("$label · ${formatMinutes(minutes)}", Modifier.padding(horizontal = 8.dp))
                         }
                     }
                 }
+
+                HorizontalDivider()
+                TextButton(onClick = { showToday = !showToday }) {
+                    Text(if (showToday) "הסתר את המשימות של היום" else "המשימות של היום (${todayTasks.size})")
+                }
+                if (showToday) {
+                    if (todayTasks.isEmpty()) {
+                        Text("אין משימות היום.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    todayTasks.forEach { e -> TaskHistoryRow(e) }
+                }
+
+                TextButton(onClick = { showHistory = !showHistory }) {
+                    Text(if (showHistory) "הסתר היסטוריה" else "היסטוריה")
+                }
+                if (showHistory) {
+                    if (taskHistory.isEmpty()) {
+                        Text("אין היסטוריה.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    taskHistory.forEach { e -> TaskHistoryRow(e) }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun TaskHistoryRow(e: Event) {
+        Row(
+            Modifier.fillMaxWidth().clickable { editingTask = e }.padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(10.dp).background(CategoryStyle.color(e.group), RoundedCornerShape(5.dp)))
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                Text(e.title.ifBlank { "משימה ללא שם" }, fontWeight = FontWeight.Medium)
+                val meta = buildList {
+                    add(shortDate(e.date))
+                    if (e.end == null && e.start != null) add("פעילה")
+                    timeRange(e)?.let(::add)
+                    if (e.end != null) taskDuration(e)?.let(::add)
+                }.joinToString(" · ")
+                Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -1171,6 +1216,25 @@ private fun formatElapsed(ms: Long): String {
     val m = (total % 3600) / 60
     val sec = total % 60
     return "%d:%02d:%02d".format(h, m, sec)
+}
+
+
+private fun taskMinutes(e: Event, nowMs: Long): Long {
+    val start = e.start ?: return 0
+    val end = e.end
+    if (end != null) {
+        var minutes = java.time.Duration.between(start, end).toMinutes()
+        if (minutes <= 0) minutes += 24 * 60
+        return minutes
+    }
+    val started = e.date.atTime(start).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    return ((nowMs - started).coerceAtLeast(0) / 60000)
+}
+
+private fun formatMinutes(minutes: Long): String {
+    val h = minutes / 60
+    val m = minutes % 60
+    return if (h > 0) "$h שע׳ $m דק׳" else "$m דק׳"
 }
 
 private fun taskDuration(e: Event): String? {

@@ -71,7 +71,7 @@ class ScheduleStore(context: Context) {
     fun upcoming(from: LocalDate = LocalDate.now(), limit: Int = 30): List<Event> =
         all().filter { it.kind != EventKind.TASK && !it.date.isBefore(from) }.take(limit)
 
-    fun taskHistory(limit: Int = 12): List<Event> =
+    fun taskHistory(limit: Int = Int.MAX_VALUE): List<Event> =
         all().filter { it.kind == EventKind.TASK }
             .sortedWith(compareByDescending<Event> { it.date }.thenByDescending { it.end ?: it.start ?: LocalTime.MIN })
             .take(limit)

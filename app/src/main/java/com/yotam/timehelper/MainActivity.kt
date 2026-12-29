@@ -820,7 +820,7 @@ class MainActivity : ComponentActivity() {
                                 Box(Modifier.padding(start = 2.dp).size(10.dp).background(CategoryStyle.color(e.group2), RoundedCornerShape(5.dp)))
                             }
                             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                                Text(e.title, fontWeight = FontWeight.Medium)
+                                Text(e.title.ifBlank { "משימה ללא שם" }, fontWeight = FontWeight.Medium)
                                 val meta = buildList {
                                     add(shortDate(e.date))
                                     if (e.end == null && e.start != null) add("פעילה")
@@ -841,7 +841,7 @@ class MainActivity : ComponentActivity() {
         val isNew = store.all().none { it.id == task.id }
         var title by remember(task.id) { mutableStateOf(task.title) }
         var group by remember(task.id) { mutableStateOf(task.group) }
-        var group2 by remember(task.id) { mutableStateOf(task.group2) }
+        var group2 by remember(task.id) { mutableStateOf("") }
         var dateText by remember(task.id) { mutableStateOf(task.date.format(inputDateFormat)) }
         var startText by remember(task.id) { mutableStateOf(task.start?.format(timeFormat).orEmpty()) }
         var endText by remember(task.id) { mutableStateOf(task.end?.format(timeFormat).orEmpty()) }
@@ -852,7 +852,6 @@ class MainActivity : ComponentActivity() {
         fun persist(start: LocalTime?, end: LocalTime?, close: Boolean) {
             val date = parseDate(dateText)
             when {
-                title.isBlank() -> error = "הזן שם למשימה"
                 date == null -> error = "תאריך לא תקין"
                 start == null -> error = "צריך שעת התחלה, או ללחוץ התחל"
                 else -> {
@@ -860,14 +859,14 @@ class MainActivity : ComponentActivity() {
                         it.kind == EventKind.TASK && it.end == null && it.start != null && it.id != task.id
                     }
                     if (end == null && otherOngoing) {
-                        error = "יש כבר משימה פעילה. סיים אותה קודם"
+                        error = "יש כבר משימה פעילה. אפשר להחליף משימה"
                     } else {
                         store.upsert(
                             task.copy(
                                 title = title.trim(),
                                 kind = EventKind.TASK,
                                 group = group,
-                                group2 = group2,
+                                group2 = "",
                                 date = date,
                                 start = start,
                                 end = end,
@@ -887,25 +886,15 @@ class MainActivity : ComponentActivity() {
             title = { Text(if (isNew) "משימה חדשה" else "עריכת משימה") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(title, { title = it; error = null }, label = { Text("שם המשימה") }, singleLine = true)
+                    OutlinedTextField(title, { title = it; error = null }, label = { Text("שם המשימה (אפשר אחר כך)") }, singleLine = true)
                     if (categories.isEmpty()) {
                         Text("הקטגוריות יופיעו אחרי סנכרון מ-Drive.", style = MaterialTheme.typography.bodySmall)
                     } else {
-                        Text("עד שתי קטגוריות", style = MaterialTheme.typography.labelSmall)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             categories.forEach { g ->
-                                val selected = group == g.id || group2 == g.id
                                 FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        when {
-                                            group == g.id -> { group = group2; group2 = "" }
-                                            group2 == g.id -> group2 = ""
-                                            group.isBlank() || group == "other" -> group = g.id
-                                            group2.isBlank() -> group2 = g.id
-                                            else -> group2 = g.id
-                                        }
-                                    },
+                                    selected = group == g.id,
+                                    onClick = { group = g.id; group2 = "" },
                                     label = { Text(g.label) },
                                 )
                             }
@@ -936,6 +925,27 @@ class MainActivity : ComponentActivity() {
                             }, modifier = Modifier.fillMaxWidth()) { Text("סיים") }
                         }
                     }
+                    val otherRunning = store.all().any {
+                        it.kind == EventKind.TASK && it.end == null && it.start != null && it.id != task.id
+                    }
+                    if (otherRunning) {
+                        OutlinedButton(
+                            onClick = {
+                                val now = LocalTime.now().withSecond(0).withNano(0)
+                                store.all().filter {
+                                    it.kind == EventKind.TASK && it.end == null && it.start != null && it.id != task.id
+                                }.forEach { running ->
+                                    var end = now
+                                    if (running.start != null && end == running.start) end = running.start.plusMinutes(1)
+                                    store.upsert(running.copy(end = end))
+                                }
+                                startText = now.format(timeFormat)
+                                endText = ""
+                                persist(now, null, close = true)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("החלף משימה") }
+                    }
                     OutlinedTextField(note, { note = it }, label = { Text("הערות") })
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     if (!isNew) {
@@ -959,7 +969,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { confirmDelete = false },
                 title = { Text("אישור מחיקה") },
-                text = { Text("למחוק את המשימה «${task.title}»? הפעולה לא תתבצע בלי האישור הזה.") },
+                text = { Text("למחוק את המשימה «${task.title.ifBlank { "משימה ללא שם" }}»? הפעולה לא תתבצע בלי האישור הזה.") },
                 confirmButton = {
                     TextButton(onClick = {
                         store.delete(task.id)

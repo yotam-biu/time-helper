@@ -25,6 +25,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,10 +39,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -98,6 +105,7 @@ fun MonthCalendar(
     onDayClick: (LocalDate) -> Unit,
 ) {
     val today = LocalDate.now()
+    val nowMs = rememberNowMs(events)
     val hebrew = Locale("he", "IL")
     val monthTitle = "${month.month.getDisplayName(TextStyle.FULL, hebrew)} ${month.year}"
 
@@ -142,6 +150,7 @@ fun MonthCalendar(
                                 focus = focus,
                                 selected = date == selectedDay,
                                 isToday = date == today,
+                                nowMs = nowMs,
                                 onClick = { onDayClick(date) },
                                 modifier = Modifier.weight(1f).aspectRatio(0.7f),
                             )
@@ -216,6 +225,7 @@ private fun DayCell(
     focus: String?,
     selected: Boolean,
     isToday: Boolean,
+    nowMs: Long,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     showTitles: Boolean = false,
@@ -319,17 +329,35 @@ private fun DayCell(
             }
         }
 
-        if (!showTitles) Text(
-            date.dayOfMonth.toString(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = top + 1.dp)
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
-                .padding(horizontal = 3.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Normal,
-            color = if (hasExam) ExamRed else MaterialTheme.colorScheme.onSurface,
-        )
+        if (!showTitles) {
+            val hoursLabel = formatHalfHours(dayWorkMinutes(events, nowMs))
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = top + 1.dp)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    date.dayOfMonth.toString(),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Normal,
+                    color = if (hasExam) ExamRed else MaterialTheme.colorScheme.onSurface,
+                )
+                if (hoursLabel != null) {
+                    Text(
+                        hoursLabel,
+                        fontSize = 9.sp,
+                        lineHeight = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
 }
 @Composable
@@ -361,6 +389,7 @@ fun WeekCalendar(
     onDayClick: (LocalDate) -> Unit,
 ) {
     val today = LocalDate.now()
+    val nowMs = rememberNowMs(events)
     val hebrew = Locale("he", "IL")
     val start = weekStart(selectedDay)
     val end = start.plusDays(6)
@@ -381,7 +410,9 @@ fun WeekCalendar(
             Box(Modifier.width(HOUR_COL))
             (0..6).forEach { i ->
                 val d = start.plusDays(i.toLong())
-                val hasExam = events[d].orEmpty().any { it.kind == EventKind.EXAM }
+                val dayEvents = events[d].orEmpty()
+                val hasExam = dayEvents.any { it.kind == EventKind.EXAM }
+                val hoursLabel = formatHalfHours(dayWorkMinutes(dayEvents, nowMs))
                 Column(
                     Modifier.weight(1f).clickable { onDayClick(d) },
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -391,16 +422,31 @@ fun WeekCalendar(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        d.dayOfMonth.toString(),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (d == selectedDay || d == today) FontWeight.Bold else FontWeight.Normal,
-                        color = when {
-                            hasExam -> ExamRed
-                            d == today -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurface
-                        },
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            d.dayOfMonth.toString(),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (d == selectedDay || d == today) FontWeight.Bold else FontWeight.Normal,
+                            color = when {
+                                hasExam -> ExamRed
+                                d == today -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                        if (hoursLabel != null) {
+                            Text(
+                                hoursLabel,
+                                fontSize = 9.sp,
+                                lineHeight = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -414,6 +460,7 @@ fun WeekCalendar(
                     focus = focus,
                     selected = d == selectedDay,
                     isToday = d == today,
+                    nowMs = nowMs,
                     onClick = { onDayClick(d) },
                     modifier = Modifier.weight(1f).height(WEEK_CELL_HEIGHT),
                     showTitles = true,
@@ -421,6 +468,44 @@ fun WeekCalendar(
             }
         }
     }
+}
+
+@Composable
+private fun rememberNowMs(events: Map<LocalDate, List<Event>>): Long {
+    val ongoing = events.values.any { day ->
+        day.any { it.kind == EventKind.TASK && it.end == null && it.start != null }
+    }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(ongoing) {
+        now = System.currentTimeMillis()
+        while (ongoing) {
+            delay(30_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    return now
+}
+
+/** Task minutes on that day, same counting as the day summary. */
+fun dayWorkMinutes(events: List<Event>, nowMs: Long): Long =
+    events.filter { it.kind == EventKind.TASK }.sumOf { e ->
+        val start = e.start ?: return@sumOf 0L
+        val end = e.end
+        if (end != null) {
+            var minutes = java.time.Duration.between(start, end).toMinutes()
+            if (minutes <= 0) minutes += 24 * 60
+            minutes
+        } else {
+            val started = e.date.atTime(start).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            ((nowMs - started).coerceAtLeast(0) / 60000)
+        }
+    }
+
+/** Nearest hour or half hour, e.g. 4 or 4.5. Null when it rounds to zero. */
+fun formatHalfHours(minutes: Long): String? {
+    val halves = Math.round(minutes / 30.0).toInt()
+    if (halves <= 0) return null
+    return if (halves % 2 == 0) "${halves / 2}" else "${halves / 2}.5"
 }
 
 @Composable

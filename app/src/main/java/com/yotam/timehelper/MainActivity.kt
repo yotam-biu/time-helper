@@ -1049,7 +1049,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { confirmSwitch = false },
                 title = { Text("להחליף משימה?") },
-                text = { Text("המשימה «$runningName» עדיין רצה. להחליף אליה? המשימה הנוכחית תסתיים עכשיו, ולא ירוצו שתי משימות יחד.") },
+                text = { Text("המשימה «$runningName» עדיין רצה. להחליף אותה במשימה החדשה? המשימה הנוכחית תסתיים עכשיו.") },
                 confirmButton = {
                     TextButton(onClick = {
                         val start = pendingStart ?: LocalTime.now().withSecond(0).withNano(0)

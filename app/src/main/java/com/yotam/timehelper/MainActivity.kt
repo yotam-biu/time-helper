@@ -918,19 +918,37 @@ class MainActivity : ComponentActivity() {
         var note by remember(task.id) { mutableStateOf(task.note) }
         var error by remember(task.id) { mutableStateOf<String?>(null) }
         var confirmDelete by remember(task.id) { mutableStateOf(false) }
+        var confirmSwitch by remember(task.id) { mutableStateOf(false) }
+        var pendingStart by remember(task.id) { mutableStateOf<LocalTime?>(null) }
+        var pendingClose by remember(task.id) { mutableStateOf(true) }
 
-        fun persist(start: LocalTime?, end: LocalTime?, close: Boolean) {
+        fun otherRunning(): Event? = store.all().firstOrNull {
+            it.kind == EventKind.TASK && it.end == null && it.start != null && it.id != task.id
+        }
+
+        fun stopOtherRunning(now: LocalTime) {
+            store.all().filter {
+                it.kind == EventKind.TASK && it.end == null && it.start != null && it.id != task.id
+            }.forEach { running ->
+                var end = now
+                if (running.start != null && end == running.start) end = running.start.plusMinutes(1)
+                store.upsert(running.copy(end = end))
+            }
+        }
+
+        fun persist(start: LocalTime?, end: LocalTime?, close: Boolean, switchIfNeeded: Boolean = false) {
             val date = parseDate(dateText)
             when {
                 date == null -> error = "תאריך לא תקין"
                 start == null -> error = "צריך שעת התחלה, או ללחוץ התחל"
                 else -> {
-                    val otherOngoing = store.all().any {
-                        it.kind == EventKind.TASK && it.end == null && it.start != null && it.id != task.id
-                    }
-                    if (end == null && otherOngoing) {
-                        error = "יש כבר משימה פעילה. אפשר להחליף משימה"
+                    val running = otherRunning()
+                    if (end == null && running != null && !switchIfNeeded) {
+                        pendingStart = start
+                        pendingClose = close
+                        confirmSwitch = true
                     } else {
+                        if (end == null && running != null) stopOtherRunning(start)
                         store.upsert(
                             task.copy(
                                 title = title.trim(),
@@ -951,7 +969,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        if (!confirmDelete) AlertDialog(
+        if (!confirmDelete && !confirmSwitch) AlertDialog(
             onDismissRequest = onDone,
             title = { Text(if (isNew) "משימה חדשה" else "עריכת משימה") },
             text = {
@@ -995,20 +1013,10 @@ class MainActivity : ComponentActivity() {
                             }, modifier = Modifier.fillMaxWidth()) { Text("סיים") }
                         }
                     }
-                    val otherRunning = store.all().any {
-                        it.kind == EventKind.TASK && it.end == null && it.start != null && it.id != task.id
-                    }
-                    if (otherRunning) {
+                    if (otherRunning() != null) {
                         OutlinedButton(
                             onClick = {
                                 val now = LocalTime.now().withSecond(0).withNano(0)
-                                store.all().filter {
-                                    it.kind == EventKind.TASK && it.end == null && it.start != null && it.id != task.id
-                                }.forEach { running ->
-                                    var end = now
-                                    if (running.start != null && end == running.start) end = running.start.plusMinutes(1)
-                                    store.upsert(running.copy(end = end))
-                                }
                                 startText = now.format(timeFormat)
                                 endText = ""
                                 persist(now, null, close = true)
@@ -1035,6 +1043,23 @@ class MainActivity : ComponentActivity() {
             },
             dismissButton = { TextButton(onClick = onDone) { Text("ביטול") } },
         )
+        if (confirmSwitch) {
+            val running = otherRunning()
+            val runningName = running?.title?.ifBlank { "משימה פעילה" } ?: "משימה פעילה"
+            AlertDialog(
+                onDismissRequest = { confirmSwitch = false },
+                title = { Text("להחליף משימה?") },
+                text = { Text("המשימה «$runningName» עדיין רצה. להחליף אליה? המשימה הנוכחית תסתיים עכשיו, ולא ירוצו שתי משימות יחד.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val start = pendingStart ?: LocalTime.now().withSecond(0).withNano(0)
+                        confirmSwitch = false
+                        persist(start, null, close = pendingClose, switchIfNeeded = true)
+                    }) { Text("החלף") }
+                },
+                dismissButton = { TextButton(onClick = { confirmSwitch = false }) { Text("ביטול") } },
+            )
+        }
         if (confirmDelete) {
             AlertDialog(
                 onDismissRequest = { confirmDelete = false },

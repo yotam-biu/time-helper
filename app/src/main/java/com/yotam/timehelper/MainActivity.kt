@@ -815,33 +815,29 @@ class MainActivity : ComponentActivity() {
                 }
 
                 HorizontalDivider()
-                Text("סיכום", style = MaterialTheme.typography.labelLarge)
-                val totalMin = taskHistory.sumOf { taskMinutes(it, now) }
-                Text("סה״כ ${formatMinutes(totalMin)}", fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = !summaryByCategory, onClick = { summaryByCategory = false }, label = { Text("הכול") })
-                    FilterChip(selected = summaryByCategory, onClick = { summaryByCategory = true }, label = { Text("לפי קטגוריה") })
-                }
-                if (summaryByCategory) {
-                    val byCat = taskHistory.groupBy { it.group }.mapValues { (_, list) -> list.sumOf { taskMinutes(it, now) } }
-                        .entries.sortedByDescending { it.value }
-                    if (byCat.isEmpty()) {
-                        Text("אין עדיין זמן רשום.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    byCat.forEach { (id, minutes) ->
-                        val label = categories.find { it.id == id }?.label ?: "ללא קטגוריה"
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(10.dp).background(CategoryStyle.color(id), RoundedCornerShape(5.dp)))
-                            Text("$label · ${formatMinutes(minutes)}", Modifier.padding(horizontal = 8.dp))
-                        }
-                    }
-                }
+                Text("סיכום היום", style = MaterialTheme.typography.labelLarge)
+                TaskDaySummary(
+                    tasks = todayTasks,
+                    now = now,
+                    byCategory = summaryByCategory,
+                    onByCategoryChange = { summaryByCategory = it },
+                )
 
                 HorizontalDivider()
                 TextButton(onClick = { showToday = !showToday }) {
-                    Text(if (showToday) "הסתר את המשימות של היום" else "המשימות של היום (${todayTasks.size})")
+                    val todayMin = todayTasks.sumOf { taskMinutes(it, now) }
+                    Text(
+                        if (showToday) "הסתר את המשימות של היום"
+                        else "המשימות של היום (${todayTasks.size}) · ${formatMinutes(todayMin)}",
+                    )
                 }
                 if (showToday) {
+                    TaskDaySummary(
+                        tasks = todayTasks,
+                        now = now,
+                        byCategory = summaryByCategory,
+                        onByCategoryChange = { summaryByCategory = it },
+                    )
                     if (todayTasks.isEmpty()) {
                         Text("אין משימות היום.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -856,6 +852,35 @@ class MainActivity : ComponentActivity() {
                         Text("אין היסטוריה.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     taskHistory.forEach { e -> TaskHistoryRow(e) }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun TaskDaySummary(
+        tasks: List<Event>,
+        now: Long,
+        byCategory: Boolean,
+        onByCategoryChange: (Boolean) -> Unit,
+    ) {
+        val totalMin = tasks.sumOf { taskMinutes(it, now) }
+        Text("סה״כ ${formatMinutes(totalMin)}", fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(selected = !byCategory, onClick = { onByCategoryChange(false) }, label = { Text("הכול") })
+            FilterChip(selected = byCategory, onClick = { onByCategoryChange(true) }, label = { Text("לפי קטגוריה") })
+        }
+        if (byCategory) {
+            val byCat = tasks.groupBy { it.group }.mapValues { (_, list) -> list.sumOf { taskMinutes(it, now) } }
+                .entries.sortedByDescending { it.value }
+            if (byCat.isEmpty()) {
+                Text("אין עדיין זמן רשום היום.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            byCat.forEach { (id, minutes) ->
+                val label = categories.find { it.id == id }?.label ?: "ללא קטגוריה"
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).background(CategoryStyle.color(id), RoundedCornerShape(5.dp)))
+                    Text("$label · ${formatMinutes(minutes)}", Modifier.padding(horizontal = 8.dp))
                 }
             }
         }

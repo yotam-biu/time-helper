@@ -940,7 +940,7 @@ class MainActivity : ComponentActivity() {
             val date = parseDate(dateText)
             when {
                 date == null -> error = "תאריך לא תקין"
-                start == null -> error = "צריך שעת התחלה, או ללחוץ התחל"
+                start == null -> error = "צריך שעת התחלה, או ללחוץ התחל או סיים"
                 else -> {
                     val running = otherRunning()
                     if (end == null && running != null && !switchIfNeeded) {
@@ -997,19 +997,36 @@ class MainActivity : ComponentActivity() {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             OutlinedTextField(startText, { startText = it; error = null }, label = { Text("התחלה") }, placeholder = { Text("09:00") }, singleLine = true)
                             OutlinedButton(onClick = {
-                                startText = LocalTime.now().format(timeFormat)
-                                endText = ""
-                                persist(LocalTime.now().withSecond(0).withNano(0), null, close = true)
+                                val start = if (startText.isBlank()) {
+                                    LocalTime.now().withSecond(0).withNano(0)
+                                } else {
+                                    parseTime(startText)
+                                }
+                                if (startText.isNotBlank() && start == null) {
+                                    error = "שעת התחלה לא תקינה"
+                                } else {
+                                    startText = start!!.format(timeFormat)
+                                    endText = ""
+                                    persist(start, null, close = true)
+                                }
                             }, modifier = Modifier.fillMaxWidth()) { Text("התחל") }
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             OutlinedTextField(endText, { endText = it; error = null }, label = { Text("סיום") }, placeholder = { Text("10:00") }, singleLine = true)
                             OutlinedButton(onClick = {
-                                val start = parseTime(startText)
-                                var end = LocalTime.now().withSecond(0).withNano(0)
-                                if (start != null && end == start) end = start.plusMinutes(1)
-                                endText = end.format(timeFormat)
-                                persist(start, end, close = true)
+                                val now = LocalTime.now().withSecond(0).withNano(0)
+                                val start = if (startText.isBlank()) now else parseTime(startText)
+                                var end = if (endText.isBlank()) now else parseTime(endText)
+                                when {
+                                    startText.isNotBlank() && start == null -> error = "שעת התחלה לא תקינה"
+                                    endText.isNotBlank() && end == null -> error = "שעת סיום לא תקינה"
+                                    else -> {
+                                        if (start != null && end == start) end = start.plusMinutes(1)
+                                        startText = start!!.format(timeFormat)
+                                        endText = end!!.format(timeFormat)
+                                        persist(start, end, close = true)
+                                    }
+                                }
                             }, modifier = Modifier.fillMaxWidth()) { Text("סיים") }
                         }
                     }

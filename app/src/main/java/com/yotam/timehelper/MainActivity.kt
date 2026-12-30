@@ -524,7 +524,13 @@ class MainActivity : ComponentActivity() {
                 if (dayEvents.isEmpty()) {
                     item { Text("אין אירועים ביום הזה.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
-                items(dayEvents, key = { "day-" + it.id }) { e -> EventRow(e, showDate = false) { if (e.kind == EventKind.TASK) editingTask = e else editing = e } }
+                items(dayEvents, key = { "day-" + it.id }) { e ->
+                    EventRow(
+                        e,
+                        showDate = false,
+                        onDoneToggle = if (classCanBeDone(e)) {{ toggleClassDone(e) }} else null,
+                    ) { if (e.kind == EventKind.TASK) editingTask = e else editing = e }
+                }
 
                 item {
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
@@ -539,7 +545,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 items(upcoming, key = { "up-" + it.id }) { e ->
-                    EventRow(e, showDate = true) {
+                    EventRow(
+                        e,
+                        showDate = true,
+                        onDoneToggle = if (classCanBeDone(e)) {{ toggleClassDone(e) }} else null,
+                    ) {
                         selectDay(e.date)
                         editing = e
                     }
@@ -618,10 +628,10 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun EventRow(e: Event, showDate: Boolean, onClick: () -> Unit) {
+    private fun EventRow(e: Event, showDate: Boolean, onDoneToggle: (() -> Unit)? = null, onClick: () -> Unit) {
         val color = if (e.kind == EventKind.EXAM) Color(0xFFB3261E) else CategoryStyle.color(e.group)
         Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-            Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+            Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
                         .width(6.dp)
@@ -634,6 +644,9 @@ class MainActivity : ComponentActivity() {
                         if (e.kind != EventKind.CLASS) {
                             Text(e.kind.label, color = color, style = MaterialTheme.typography.labelMedium)
                         }
+                        if (e.done) {
+                            Text("בוצע", color = color, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                     val meta = buildList {
                         if (showDate) add(shortDate(e.date))
@@ -644,9 +657,29 @@ class MainActivity : ComponentActivity() {
                         Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (e.note.isNotBlank() && e.kind != EventKind.TASK) Text(e.note, style = MaterialTheme.typography.bodySmall)
+                    classOverlapNote(e)?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (onDoneToggle != null) {
+                    TextButton(onClick = onDoneToggle, modifier = Modifier.padding(end = 4.dp)) {
+                        Text(if (e.done) "בטל" else "בוצע")
+                    }
                 }
             }
         }
+    }
+
+    private fun classOverlapNote(e: Event): String? {
+        if (!e.done || e.kind != EventKind.CLASS) return null
+        val now = System.currentTimeMillis()
+        val overlaps = store.all().any { it.kind == EventKind.TASK && taskOverlapsClass(it, e, now) }
+        return if (overlaps) "זמן שחופף למשימה לא נספר פעמיים." else null
+    }
+
+    private fun toggleClassDone(e: Event) {
+        store.upsert(e.copy(done = !e.done))
+        changed()
     }
 
     @Composable
@@ -793,7 +826,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         val today = LocalDate.now()
+        val todayEvents = store.forDay(today)
         val todayTasks = taskHistory.filter { it.date == today }
+        val todayClasses = todayEvents.filter { classCanBeDone(it) }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("משימות", style = MaterialTheme.typography.titleMedium)
@@ -817,7 +852,7 @@ class MainActivity : ComponentActivity() {
                 HorizontalDivider()
                 Text("סיכום היום", style = MaterialTheme.typography.labelLarge)
                 TaskDaySummary(
-                    tasks = todayTasks,
+                    events = todayEvents,
                     now = now,
                     byCategory = summaryByCategory,
                     onByCategoryChange = { summaryByCategory = it },
@@ -825,21 +860,25 @@ class MainActivity : ComponentActivity() {
 
                 HorizontalDivider()
                 TextButton(onClick = { showToday = !showToday }) {
-                    val todayMin = todayTasks.sumOf { taskMinutes(it, now) }
+                    val todayMin = dayWorkMinutes(todayEvents, now)
+                    val todayCount = todayTasks.size + todayClasses.size
                     Text(
                         if (showToday) "הסתר את המשימות של היום"
-                        else "המשימות של היום (${todayTasks.size}) · ${formatMinutes(todayMin)}",
+                        else "המשימות של היום ($todayCount) · ${formatMinutes(todayMin)}",
                     )
                 }
                 if (showToday) {
                     TaskDaySummary(
-                        tasks = todayTasks,
+                        events = todayEvents,
                         now = now,
                         byCategory = summaryByCategory,
                         onByCategoryChange = { summaryByCategory = it },
                     )
-                    if (todayTasks.isEmpty()) {
+                    if (todayTasks.isEmpty() && todayClasses.isEmpty()) {
                         Text("אין משימות היום.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    todayClasses.forEach { e ->
+                        ClassDoneRow(e, now)
                     }
                     todayTasks.forEach { e -> TaskHistoryRow(e) }
                 }
@@ -859,20 +898,19 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun TaskDaySummary(
-        tasks: List<Event>,
+        events: List<Event>,
         now: Long,
         byCategory: Boolean,
         onByCategoryChange: (Boolean) -> Unit,
     ) {
-        val totalMin = tasks.sumOf { taskMinutes(it, now) }
+        val totalMin = dayWorkMinutes(events, now)
         Text("סה״כ ${formatMinutes(totalMin)}", fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(selected = !byCategory, onClick = { onByCategoryChange(false) }, label = { Text("הכול") })
             FilterChip(selected = byCategory, onClick = { onByCategoryChange(true) }, label = { Text("לפי קטגוריה") })
         }
         if (byCategory) {
-            val byCat = tasks.groupBy { it.group }.mapValues { (_, list) -> list.sumOf { taskMinutes(it, now) } }
-                .entries.sortedByDescending { it.value }
+            val byCat = dayWorkByCategory(events, now).entries.sortedByDescending { it.value }
             if (byCat.isEmpty()) {
                 Text("אין עדיין זמן רשום היום.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -882,6 +920,30 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.size(10.dp).background(CategoryStyle.color(id), RoundedCornerShape(5.dp)))
                     Text("$label · ${formatMinutes(minutes)}", Modifier.padding(horizontal = 8.dp))
                 }
+            }
+        }
+    }
+
+    @Composable
+    private fun ClassDoneRow(e: Event, now: Long) {
+        val overlaps = store.all().any { it.kind == EventKind.TASK && taskOverlapsClass(it, e, now) }
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(10.dp).background(CategoryStyle.color(e.group), RoundedCornerShape(5.dp)))
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp).clickable { editing = e }) {
+                Text(e.title.ifBlank { e.course }, fontWeight = FontWeight.Medium)
+                val meta = buildList {
+                    add("שיעור")
+                    timeRange(e)?.let(::add)
+                    if (e.done) add("בוצע")
+                    if (e.done && overlaps) add("חפיפה עם משימה לא נספרת פעמיים")
+                }.joinToString(" · ")
+                Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = { toggleClassDone(e) }) {
+                Text(if (e.done) "בטל" else "בוצע")
             }
         }
     }

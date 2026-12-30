@@ -44,7 +44,6 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
-import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -330,32 +329,33 @@ private fun DayCell(
         }
 
         if (!showTitles) {
-            val hoursLabel = formatHalfHours(dayWorkMinutes(events, nowMs))
-            Row(
+            Text(
+                date.dayOfMonth.toString(),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = top + 1.dp)
                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
+                    .padding(horizontal = 3.dp),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Normal,
+                color = if (hasExam) ExamRed else MaterialTheme.colorScheme.onSurface,
+            )
+            val hoursLabel = formatHalfHours(dayWorkMinutes(events, nowMs))
+            if (hoursLabel != null) {
                 Text(
-                    date.dayOfMonth.toString(),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Normal,
-                    color = if (hasExam) ExamRed else MaterialTheme.colorScheme.onSurface,
+                    hoursLabel,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 2.dp)
+                        .border(1.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f), CircleShape)
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                    fontSize = 9.sp,
+                    lineHeight = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
                 )
-                if (hoursLabel != null) {
-                    Text(
-                        hoursLabel,
-                        fontSize = 9.sp,
-                        lineHeight = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                    )
-                }
             }
         }
     }
@@ -422,30 +422,29 @@ fun WeekCalendar(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
+                    Text(
+                        d.dayOfMonth.toString(),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (d == selectedDay || d == today) FontWeight.Bold else FontWeight.Normal,
+                        color = when {
+                            hasExam -> ExamRed
+                            d == today -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                    if (hoursLabel != null) {
                         Text(
-                            d.dayOfMonth.toString(),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (d == selectedDay || d == today) FontWeight.Bold else FontWeight.Normal,
-                            color = when {
-                                hasExam -> ExamRed
-                                d == today -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
+                            hoursLabel,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .border(1.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                            fontSize = 9.sp,
+                            lineHeight = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
                         )
-                        if (hoursLabel != null) {
-                            Text(
-                                hoursLabel,
-                                fontSize = 9.sp,
-                                lineHeight = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                            )
-                        }
                     }
                 }
             }
@@ -485,21 +484,6 @@ private fun rememberNowMs(events: Map<LocalDate, List<Event>>): Long {
     }
     return now
 }
-
-/** Task minutes on that day, same counting as the day summary. */
-fun dayWorkMinutes(events: List<Event>, nowMs: Long): Long =
-    events.filter { it.kind == EventKind.TASK }.sumOf { e ->
-        val start = e.start ?: return@sumOf 0L
-        val end = e.end
-        if (end != null) {
-            var minutes = java.time.Duration.between(start, end).toMinutes()
-            if (minutes <= 0) minutes += 24 * 60
-            minutes
-        } else {
-            val started = e.date.atTime(start).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            ((nowMs - started).coerceAtLeast(0) / 60000)
-        }
-    }
 
 /** Nearest hour or half hour, e.g. 4 or 4.5. Null when it rounds to zero. */
 fun formatHalfHours(minutes: Long): String? {

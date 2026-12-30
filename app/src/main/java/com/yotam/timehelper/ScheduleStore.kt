@@ -39,6 +39,7 @@ data class Event(
     val start: LocalTime? = null,
     val end: LocalTime? = null,
     val note: String = "",
+    val done: Boolean = false,
 )
 
 /**
@@ -230,6 +231,7 @@ class ScheduleStore(context: Context) {
             start = o.optString("start").takeIf { it.isNotBlank() }?.let(LocalTime::parse),
             end = o.optString("end").takeIf { it.isNotBlank() }?.let(LocalTime::parse),
             note = o.optString("note", ""),
+            done = o.optBoolean("done", false),
         )
     } catch (_: Exception) {
         null
@@ -247,6 +249,7 @@ class ScheduleStore(context: Context) {
             .put("note", e.note)
         e.start?.let { o.put("start", it.toString()) }
         e.end?.let { o.put("end", it.toString()) }
+        if (e.done) o.put("done", true)
         return o
     }
 
